@@ -4,8 +4,6 @@
 #
 #    pip-compile --allow-unsafe --generate-hashes --no-emit-index-url --output-file=requirements.txt --pip-args='--only-binary=:all:' --strip-extras requirements.in
 #
---only-binary :all:
-
 aiofile==3.12.3 \
     --hash=sha256:5c1bcc9e929c50834608e8cc1a4cc1d7503eb60c15a535b779fd39e2f372c017
     # via py-key-value-aio
@@ -447,6 +445,7 @@ cryptography==50.0.2 \
     # via
     #   authlib
     #   joserfc
+    #   mcp-atlassian
     #   pyjwt
     #   secretstorage
 cyclopts==5.3.2 \
@@ -740,8 +739,9 @@ mcp==1.30.0 \
     # via
     #   fastmcp-slim
     #   mcp-atlassian
-mcp-atlassian==0.23.1 \
-    --hash=sha256:2c00820dabb6d39d9356025a52689cbc411ec4f7d7dd87a64589099084da471a
+mcp-atlassian==0.24.6 \
+    --hash=sha256:1ca13866e7d3a6b6357ed8b146617a5ffd848078862efad9965c165b484c8be7 \
+    --hash=sha256:d515b53b7b3f330c94ac6b675bcf2bdd244deb725f5db575575627dfe0786070
     # via -r requirements.in
 mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
