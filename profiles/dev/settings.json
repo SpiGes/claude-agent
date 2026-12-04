@@ -1,5 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "cleanupPeriodDays": 180,
   "modelSettings": {
     "claude-fable-5-2": {
       "autoCompactWindow": 400000
