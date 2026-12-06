@@ -478,7 +478,7 @@ Every input of the two images has an exact version, except the apt packages: the
 
 | Input | Pinned by | Updated by |
 |---|---|---|
-| Base images: `dotnet/sdk` and `node` (`Dockerfile`), `ubuntu` (`services/Dockerfile`) | Tag and digest (`image:tag@sha256:...`) | Dependabot |
+| Base images: `dotnet/sdk` and `node` (`Dockerfile`), `ubuntu` (`services/Dockerfile`); official image of Betterleaks, whose binary is copied into the agent image (`Dockerfile`) | Tag and digest (`image:tag@sha256:...`) | Dependabot |
 | Python packages: services (`services/<target>/`), `yq` and `semgrep` of the agent (`tools/python/<tool>/`) | Lock with the version and hashes of every package, transitive ones included (`requirements.txt`, generated with `pip-compile` from `requirements.in`, which names the direct packages only); installed from wheels only, nothing outside the lock | Dependabot, or by hand (below) |
 | npm tools of the agent: `@ast-grep/cli`, `@mermaid-js/mermaid-cli`, `json5` (`tools/npm/`) | `package-lock.json`, with the integrity hash of every package; installed with `npm ci`. Exception: the browser that the install script of Puppeteer downloads (`chrome-headless-shell`, for `mmdc`) has no hash check; its version is set by the version of Puppeteer in the lock | Dependabot, or by hand (below) |
 | Binaries downloaded with `curl`: Helm, Dart Sass, Oracle Instant Client, `gh` (`.deb` of the GitHub release) | Version (or URL) and SHA-256 in the `ARG` block at the top of the Dockerfile | By hand |
@@ -521,6 +521,21 @@ claude_services_build --refresh
 ```
 
 **Checks of the Dockerfiles.** Both Dockerfiles start with `# check=error=true`: a warning of the Docker build checks fails the build. The images are scanned for known vulnerabilities on the host before a merge that changes them (e.g. Docker Scout of Docker Desktop: `docker scout cves bfs-claude-agent`).
+
+### Secret scanner
+
+The agent image contains a secret scanner, Betterleaks (see the table above). It's used for the daily work of the agent: test the rules of the pre-push secret scan of a project, check a branch before a pull request.
+
+Issue #31 had removed the security scan tools from the image: at that time, the agent got its secrets as environment variables, and any tool running with the user of the agent could read them. This basis has changed (issue #87): the agent doesn't get secrets as environment variables anymore. Only the token of Claude Code is left; the other accesses (Git hosts, Azure DevOps) go through the secret broker, opened per group by the user (see "Secret broker").
+
+Betterleaks is used offline: the validation of the findings against the services that issued the secrets is only enabled by the `--validation` flag, which isn't used. Its findings are printed with `--redact`, so that a found secret isn't written in clear in the conversation.
+
+Remaining risks, accepted:
+
+- Betterleaks runs with the user of the agent, like any other tool of the image: it can read the token of Claude Code, ask the broker for the tokens of a group while that group is open (see "Secret broker", Limits), and write into the mounted workspace
+- Its supply chain is controlled like the rest of the image (official image pinned by tag and digest, cooldown, Dependabot), not by a separate container
+
+A dedicated scan container or MCP server stays possible, if these risks need it.
 
 ## Several agents at the same time
 

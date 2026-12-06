@@ -22,6 +22,10 @@ ARG DART_SASS_SHA256=2a2ce6036f94534b39356252b1a3d4aa7879ab139c73bf62f7c9b5beafc
 # Node.js runtime, copied later instead of installed via apt to control the exact version.
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS node-source
 
+# Betterleaks: secret scanner, copied later from its official image (a static Go binary), so that Dependabot updates
+# it like the other base images (README, "Secret scanner").
+FROM ghcr.io/betterleaks/betterleaks:v1.10.1@sha256:f345c1ac502abc51ec334c3d815ad18a79fb1509555fc4496b2cb88e760681b3 AS betterleaks-source
+
 # Base image: .NET SDK, needed to build/test the backend (ASP.NET Core, PostgreSQL, Oracle).
 # The Ubuntu release (noble = 24.04) is pinned in the tag, so that it only changes on purpose
 # (the git PPA below also targets noble); the digest pins the exact build, updated by Dependabot.
@@ -232,6 +236,11 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
 
 ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/bit-proxy-ca.crt
 
+# Secret scanner, from the official image (stage betterleaks-source above). Used offline: the validation of the
+# findings against the services that issued the secrets is only enabled by a flag, never used (README, "Secret
+# scanner").
+COPY --from=betterleaks-source --chmod=0755 /usr/bin/betterleaks /usr/local/bin/betterleaks
+
 # Claude Code CLI itself — the agent running in this container. Installed in its own npm prefix, the only
 # folder of the image made writable for the container user (--user $(id -u):$(id -g)), so that it can update
 # itself at run time (entrypoint.sh, and its own automatic update) while /usr/local stays owned by root. Its
@@ -260,7 +269,7 @@ RUN npm ci --prefix /opt/agent-tools --omit=dev --no-audit --no-fund \
 # Smoke test of the tools above, as an unprivileged user (the container runs with the account of the person).
 RUN setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp SEMGREP_ENABLE_VERSION_CHECK=0 sh -ec ' \
         yq --version; xq --version; tomlq --version; semgrep --version; \
-        ast-grep --version; sg --version; mmdc --version; json5 --version' >/dev/null
+        ast-grep --version; sg --version; mmdc --version; json5 --version; betterleaks version' >/dev/null
 # Global npm prefix at run time, after the installs above: `npm install -g` and `npm update -g`, used by
 # the self-update of Claude Code, write into /opt/claude-code instead of /usr/local.
 ENV NPM_CONFIG_PREFIX=/opt/claude-code
