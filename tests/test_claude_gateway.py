@@ -148,6 +148,8 @@ class GatewayTestCase(unittest.TestCase):
 class PolicyTest(unittest.TestCase):
     def test_classify(self) -> None:
         self.assertEqual(DEVOPS_POLICY.classify("devops_work_item_get"), "read")
+        self.assertEqual(DEVOPS_POLICY.classify("devops_pull_request_list"), "read")
+        self.assertEqual(DEVOPS_POLICY.classify("devops_work_item_attachment_get"), "read")
         self.assertEqual(DEVOPS_POLICY.classify("devops_pull_request_create_comment"), "write")
         self.assertEqual(DEVOPS_POLICY.classify("devops_work_item_link_update"), "write")
         self.assertEqual(DEVOPS_POLICY.classify("devops_new_tool_of_a_later_version"), "write")

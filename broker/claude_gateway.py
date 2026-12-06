@@ -106,7 +106,10 @@ class Policy:
         return "write" if self.writes_allowed else "denied"
 
 
-# Azure DevOps (mcp-devops-onpremise). Denied: the same tools as the deny rules of profiles/dev/settings.json.
+# Azure DevOps (mcp-devops-onpremise). The read tools are those of the server with the readOnlyHint annotation, plus
+# devops_work_item_attachment_get: its annotation says write since 2.2.0, because it can save the attachment to a
+# folder (save_path), but it only reads from Azure DevOps and the file stays in the container of the MCP server.
+# Denied: the same tools as the deny rules of profiles/dev/settings.json.
 DEVOPS_POLICY: Final = Policy(
     group="devops",
     label="DevOps",
@@ -115,6 +118,7 @@ DEVOPS_POLICY: Final = Policy(
             "devops_code_search",
             "devops_get_item_content_diff",
             "devops_pull_request_get",
+            "devops_pull_request_list",
             "devops_pull_request_list_thread_comments",
             "devops_pull_request_list_threads",
             "devops_work_item_attachment_get",
