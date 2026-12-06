@@ -4,8 +4,6 @@
 #
 #    pip-compile --allow-unsafe --generate-hashes --no-emit-index-url --output-file=requirements.txt --pip-args='--only-binary=:all: --uploaded-prior-to=P14D' --strip-extras requirements.in
 #
---only-binary :all:
-
 annotated-doc==0.0.5 \
     --hash=sha256:117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101
     # via typer
@@ -555,8 +553,9 @@ markdown-it-py==4.2.0 \
 mcp==1.30.0 \
     --hash=sha256:666edb5009503e1047c9d60346a756f94b261f05cc2625f23d41c728ffc484d0
     # via fastmcp
-mcp-devops-onpremise==2.1.0 \
-    --hash=sha256:3c90c2594d6fcd097b5417d26501a3456c2a40cf23b9f55b0e19cf2f40a6a1be
+mcp-devops-onpremise==2.3.0 \
+    --hash=sha256:234ebc2f3fe08831c67dd25c033a55017b74a9ceefe8292b084bb44c661028d9 \
+    --hash=sha256:9b3e184ee1c786fe7c545bb58fa33fafd375f934890796ce5c31abc7f35a7c28
     # via -r requirements.in
 mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
