@@ -217,8 +217,10 @@ description of every pull request, whatever the type of the work item, has the c
 - Main Changes: grouped by task (on Azure DevOps), including what isn't covered yet (tasks still open)
   and the security-relevant changes (new entry point and its authorization, new input format, new or
   upgraded package), or one line saying there is none
-- Tests: the tests run (test projects and results, new tests), the validation done on an environment
-  (scenario, real or simulated data, result), and what isn't tested yet
+- Tests: the test projects run and their outcome (e.g. "all passed"), without the number of tests, which
+  changes with each commit; the new tests, by subject; the validation done on an environment (scenario,
+  real or simulated data, result), and what isn't tested yet. A description isn't updated only because a
+  number of tests changed
 - Compatibility: what changes per environment (gitops, settings), the deployment order between the
   repositories, the settings restricted to some environments, and the effect on existing data or
   processes; one line when nothing changes
