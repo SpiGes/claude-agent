@@ -221,6 +221,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((settings.idle_seconds, settings.max_seconds, settings.approval_seconds), (600, 3600, 30))
         self.assertEqual((settings.log_file, settings.admin_socket), (Path("/x/g.log"), Path("/x/a.sock")))
         self.assertEqual(Settings.from_environment({}), Settings())
+        self.assertEqual((Settings().idle_seconds, Settings().max_seconds), (3600, 21600))
         routes = parse_routes(
             "devops=http://claude-mcp-devops:8000/mcp,jira=http://claude-mcp-jira:8000/mcp,"
             "confluence=http://claude-mcp-confluence:8000/mcp"
@@ -686,7 +687,7 @@ class MainTest(unittest.TestCase):
             serve_forever.assert_called_once()
             self.assertTrue((Path(directory) / "run" / "admin.sock").is_socket())
             log = (Path(directory) / "gateway.log").read_text(encoding="utf-8")
-            self.assertIn("started (routes devops=http://claude-mcp-devops:8000/mcp; idle limit 30 min", log)
+            self.assertIn("started (routes devops=http://claude-mcp-devops:8000/mcp; idle limit 1 h 00 min", log)
 
 
 if __name__ == "__main__":

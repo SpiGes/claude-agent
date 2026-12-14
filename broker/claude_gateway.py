@@ -278,8 +278,8 @@ class Settings:
 
     port: int = 8090
     routes: tuple[Route, ...] = ()
-    idle_seconds: float = 30 * 60
-    max_seconds: float = 4 * 3600
+    idle_seconds: float = 60 * 60
+    max_seconds: float = 6 * 3600
     approval_seconds: float = 120
     log_file: Path = Path("/log/gateway.log")
     # On the tmpfs of the gateway container, which only its own processes can reach.
