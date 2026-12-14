@@ -22,8 +22,8 @@ export AGENT_MAX_SLOTS="${AGENT_MAX_SLOTS:-3}"
 export AGENT_NETWORK="${AGENT_NETWORK:-bfs-claude-agent}"
 export AGENT_VAULT_DIR="${AGENT_VAULT_DIR:-$AGENT_HOMES_DIR/vault}"
 export AGENT_BROKER_LOG_DIR="${AGENT_BROKER_LOG_DIR:-$AGENT_HOMES_DIR/broker}"
-export BROKER_IDLE_MINUTES="${BROKER_IDLE_MINUTES:-30}"
-export BROKER_MAX_HOURS="${BROKER_MAX_HOURS:-4}"
+export BROKER_IDLE_MINUTES="${BROKER_IDLE_MINUTES:-60}"
+export BROKER_MAX_HOURS="${BROKER_MAX_HOURS:-6}"
 # MCP gateway (see README, "MCP gateway"): the prefix of the Docker networks of the MCP servers (one network per
 # server, <prefix>-<server>, joined by its container and the gateway only), the folder of its log, and the time given
 # to approve a write call. Its groups use the idle and maximum times of the broker.
@@ -691,9 +691,11 @@ except OSError:
 #   claude_secret revoke <group>|all      closes a group, or every group of both
 #   claude_secret status                  state of the broker and of the gateway, and the waiting write calls
 #   claude_secret pending                 waiting write calls of the gateway
-#   claude_secret approve [<id>] [--tool <minutes>m]
+#   claude_secret approve [<id>] [--tool|--all <minutes>m]
 #                                         approves a waiting write call (the oldest without id); with --tool, also the
-#                                         next calls of the same tool by the same agent for a while
+#                                         next calls of the same tool by the same agent for a while, with --all the
+#                                         next calls of every tool of the group by the same agent; for the idle time
+#                                         of the groups at most
 #   claude_secret deny [<id>]             refuses a waiting write call (the oldest without id)
 #   claude_secret log [<lines>]           end of the logs of the broker and of the gateway (default 30 lines each)
 #   claude_secret edit                    creates or changes the secrets file, then reloads the broker
@@ -731,7 +733,7 @@ claude_secret(){
             _claude_secret_edit
             ;;
         *)
-            echo "Usage: claude_secret allow <group> | revoke <group>|all | status | pending | approve [<id>] [--tool <minutes>m] | deny [<id>] | log [<lines>] | edit" >&2
+            echo "Usage: claude_secret allow <group> | revoke <group>|all | status | pending | approve [<id>] [--tool|--all <minutes>m] | deny [<id>] | log [<lines>] | edit" >&2
             return 2
             ;;
     esac

@@ -74,8 +74,8 @@ class Settings:
     """Settings of the broker, read from the environment of its container."""
 
     port: int = 8080
-    idle_seconds: float = 30 * 60
-    max_seconds: float = 4 * 3600
+    idle_seconds: float = 60 * 60
+    max_seconds: float = 6 * 3600
     log_file: Path = Path("/log/broker.log")
     # On the tmpfs of the broker container, which only its own processes can reach.
     admin_socket: Path = Path("/tmp/claude-broker/admin.sock")  # noqa: S108  # nosec B108

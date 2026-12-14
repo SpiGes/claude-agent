@@ -75,8 +75,8 @@ class SettingsTest(unittest.TestCase):
     def test_defaults(self) -> None:
         settings = Settings.from_environment({})
         self.assertEqual(settings, Settings())
-        self.assertEqual(settings.idle_seconds, 1800)
-        self.assertEqual(settings.max_seconds, 14400)
+        self.assertEqual(settings.idle_seconds, 3600)
+        self.assertEqual(settings.max_seconds, 21600)
 
     def test_environment(self) -> None:
         settings = Settings.from_environment(
@@ -455,7 +455,7 @@ class MainTest(unittest.TestCase):
             serve_forever.assert_called_once()
             self.assertTrue((Path(directory) / "run" / "admin.sock").is_socket())
             self.assertIn(
-                "started (idle limit 30 min, maximum 4 h 00 min); locked",
+                "started (idle limit 1 h 00 min, maximum 6 h 00 min); locked",
                 (Path(directory) / "broker.log").read_text(encoding="utf-8"),
             )
 

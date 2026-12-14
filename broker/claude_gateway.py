@@ -21,9 +21,12 @@ Installed in the image as /usr/local/bin/claude-gateway. Usage:
     claude-gateway ctl revoke <group>|all                  closes a group, or every group
     claude-gateway ctl status                              prints the state of each group and the waiting calls
     claude-gateway ctl pending                             lists the waiting calls, with their full arguments
-    claude-gateway ctl approve [<id>] [--tool <minutes>m]  approves a waiting call (the oldest without id); with
+    claude-gateway ctl approve [<id>] [--tool|--all <minutes>m]
+                                                           approves a waiting call (the oldest without id); with
                                                            --tool, also the next calls of the same tool by the
-                                                           same agent for a while
+                                                           same agent for a while, with --all the next calls of
+                                                           every tool of the group by the same agent; for the idle
+                                                           time of the groups at most
     claude-gateway ctl deny [<id>]                         refuses a waiting call (the oldest without id)
 
 Every tool call is logged to GATEWAY_LOG with its main arguments only (no content, no secret value).
@@ -76,6 +79,8 @@ SUMMARY_MAX_VALUE_LENGTH: Final = 60
 # Arguments of a waiting write call shown by `pending`, in full up to this length: the person sees what is written.
 DETAILS_MAX_LENGTH: Final = 4000
 TOOL_ALLOWANCE_PATTERN: Final = re.compile(r"(\d{1,3})m")
+# Options of `approve` that also approve the next calls for a while: of the same tool, or of every tool of the group.
+ALLOWANCE_OPTIONS: Final = {"--tool": "tool", "--all": "group"}
 # Container of an agent, named claude-agent-<profile>-<slot> by launch.sh; Docker DNS adds the network to the name.
 AGENT_CONTAINER_PATTERN: Final = re.compile(r"claude-agent-([a-z0-9]+)-(\d+)(?:\.|$)")
 UNKNOWN_AGENT: Final = "an unknown agent"
@@ -278,8 +283,8 @@ class Settings:
 
     port: int = 8090
     routes: tuple[Route, ...] = ()
-    idle_seconds: float = 30 * 60
-    max_seconds: float = 4 * 3600
+    idle_seconds: float = 60 * 60
+    max_seconds: float = 6 * 3600
     approval_seconds: float = 120
     log_file: Path = Path("/log/gateway.log")
     # On the tmpfs of the gateway container, which only its own processes can reach.
@@ -443,12 +448,28 @@ class PendingCall:
         return f"{self.describe()}\n{arguments}"
 
 
-class Approvals:
-    """Write calls waiting for an approval, and the tools approved for a while (`approve --tool`)."""
+@dataclass(frozen=True, slots=True)
+class Allowance:
+    """An approval for a while, given with a call: `--tool` (the same tool) or `--all` (every tool of the group)."""
 
-    def __init__(self, timeout_seconds: float, clock: Clock, notifier: Notifier) -> None:
-        """Start without any waiting call."""
+    scope: str
+    minutes: int
+
+    def describe(self, call: ToolCall) -> str:
+        """Return the end of the message of the decision, e.g. `, and the next calls of <tool> ... for 5 min`."""
+        what = call.tool if self.scope == "tool" else f"every tool of {call.label}"
+        return f", and the next calls of {what} by the same agent for {self.minutes} min"
+
+
+class Approvals:
+    """Write calls waiting for an approval, and the approvals for a while (`approve --tool`, `approve --all`)."""
+
+    def __init__(
+        self, timeout_seconds: float, clock: Clock, notifier: Notifier, *, max_allowance_seconds: float
+    ) -> None:
+        """Start without any waiting call; an approval for a while lasts `max_allowance_seconds` at most."""
         self._timeout_seconds = timeout_seconds
+        self._max_allowance_seconds = max_allowance_seconds
         self._clock = clock
         self._notifier = notifier
         self._lock = threading.Lock()
@@ -457,6 +478,9 @@ class Approvals:
         # Tools approved for a while (`approve --tool`), by group, tool, and agent: the approval of a call of one agent
         # doesn't let the calls of another agent through.
         self._allowed_until: dict[tuple[str, str, str], float] = {}
+        # Groups approved for a while (`approve --all`), by group and agent: every write tool of the group goes
+        # through for this agent; the tools refused by the policy stay refused before they get here.
+        self._group_allowed_until: dict[tuple[str, str], float] = {}
 
     @property
     def timeout_seconds(self) -> float:
@@ -465,12 +489,28 @@ class Approvals:
 
     def request(self, call: ToolCall) -> tuple[bool, str]:
         """Wait for the decision on a write call; return whether it's approved, and how."""
-        key = (call.group, call.tool, call.agent)
         with self._lock:
-            if self._clock() < self._allowed_until.get(key, float("-inf")):
-                return True, "approved for the tool"
-            pending = PendingCall(next(self._numbers), call)
-            self._pending[pending.number] = pending
+            how = self._approved_for_a_while(call)
+            pending = None if how is not None else PendingCall(next(self._numbers), call)
+            if pending is not None:
+                self._pending[pending.number] = pending
+        if pending is None:
+            LOGGER.info("call of %s, %s %s (%s): %s", call.agent, call.label, call.tool, call.summary, how)
+            return True, str(how)
+        return self._wait(pending)
+
+    def _approved_for_a_while(self, call: ToolCall) -> str | None:
+        """Return how a call is approved by an earlier `--tool` or `--all`, or None; called under the lock."""
+        now = self._clock()
+        if now < self._allowed_until.get((call.group, call.tool, call.agent), float("-inf")):
+            return "approved for the tool"
+        if now < self._group_allowed_until.get((call.group, call.agent), float("-inf")):
+            return "approved for the group"
+        return None
+
+    def _wait(self, pending: PendingCall) -> tuple[bool, str]:
+        """Wait for the decision on a waiting call; return whether it's approved, and how."""
+        call = pending.call
         LOGGER.info("call %s waiting: %s, %s %s (%s)", pending.number, call.agent, call.label, call.tool, call.summary)
         self._notifier(f"Écriture {call.label} à approuver pour {call.agent} : {call.tool}")
         pending.decided.wait(self._timeout_seconds)
@@ -484,14 +524,25 @@ class Approvals:
         return approved, "approved" if approved else "denied"
 
     def forget_group(self, group: str) -> None:
-        """Remove the tools approved for a while (`approve --tool`) of a group, e.g. when it closes."""
+        """Remove the approvals for a while (`approve --tool`, `approve --all`) of a group, e.g. when it closes."""
         with self._lock:
             for key in [key for key in self._allowed_until if key[0] == group]:
                 del self._allowed_until[key]
+            for group_key in [group_key for group_key in self._group_allowed_until if group_key[0] == group]:
+                del self._group_allowed_until[group_key]
 
     def decide(self, args: Sequence[str], *, approve: bool) -> str:
-        """Approve or deny a waiting call: `[<id>]`, plus `[--tool <minutes>m]` for an approval."""
-        number, minutes = _decision_arguments(args, allow_tool=approve)
+        """Approve or deny a waiting call: `[<id>]`, plus `[--tool|--all <minutes>m]` for an approval.
+
+        An approval for a while longer than the maximum is refused, and the call keeps waiting.
+        """
+        number, allowance = _decision_arguments(args, allow_allowance=approve)
+        if allowance is not None and allowance.minutes * 60 > self._max_allowance_seconds:
+            message = (
+                f"invalid time '{allowance.minutes}m' (maximum {format_duration(self._max_allowance_seconds)}, "
+                "the idle time of the groups)"
+            )
+            raise ValueError(message)
         with self._lock:
             if not self._pending:
                 message = "no call is waiting"
@@ -504,11 +555,17 @@ class Approvals:
                 raise ValueError(message)
             pending.approved = approve
             pending.decided.set()
-            tool = pending.call.tool
-            if minutes is not None:
-                self._allowed_until[pending.call.group, tool, pending.call.agent] = self._clock() + minutes * 60
-        LOGGER.info("call %s %s%s", number, "approved" if approve else "denied", _for_minutes(minutes, tool))
-        return f"Call {number} {'approved' if approve else 'denied'}: {tool}{_for_minutes(minutes, tool)}"
+            call = pending.call
+            if allowance is not None:
+                until = self._clock() + allowance.minutes * 60
+                if allowance.scope == "tool":
+                    self._allowed_until[call.group, call.tool, call.agent] = until
+                else:
+                    self._group_allowed_until[call.group, call.agent] = until
+        decision = "approved" if approve else "denied"
+        for_a_while = allowance.describe(call) if allowance is not None else ""
+        LOGGER.info("call %s %s%s", number, decision, for_a_while)
+        return f"Call {number} {decision}: {call.tool}{for_a_while}"
 
     def pending_lines(self, *, in_full: bool = False) -> list[str]:
         """Return the waiting calls, the oldest first: one line each, or with their full arguments."""
@@ -517,26 +574,28 @@ class Approvals:
         return [call.describe_in_full() if in_full else call.describe() for call in calls]
 
 
-def _decision_arguments(args: Sequence[str], *, allow_tool: bool) -> tuple[int | None, int | None]:
+def _decision_arguments(args: Sequence[str], *, allow_allowance: bool) -> tuple[int | None, Allowance | None]:
     number: int | None = None
-    minutes: int | None = None
+    allowance: Allowance | None = None
     rest = list(args)
     while rest:
         arg = rest.pop(0)
-        if arg == "--tool" and allow_tool and rest and (match := TOOL_ALLOWANCE_PATTERN.fullmatch(rest[0])):
-            minutes = int(match.group(1))
+        if (
+            arg in ALLOWANCE_OPTIONS
+            and allow_allowance
+            and allowance is None
+            and rest
+            and (match := TOOL_ALLOWANCE_PATTERN.fullmatch(rest[0]))
+        ):
+            allowance = Allowance(ALLOWANCE_OPTIONS[arg], int(match.group(1)))
             rest.pop(0)
         elif arg.isdigit() and number is None:
             number = int(arg)
         else:
-            usage = "[<id>] [--tool <minutes>m]" if allow_tool else "[<id>]"
+            usage = "[<id>] [--tool|--all <minutes>m]" if allow_allowance else "[<id>]"
             message = f"invalid argument '{arg}' (expected {usage})"
             raise ValueError(message)
-    return number, minutes
-
-
-def _for_minutes(minutes: int | None, tool: str) -> str:
-    return f", and the next calls of {tool} by the same agent for {minutes} min" if minutes is not None else ""
+    return number, allowance
 
 
 class Gateway:
@@ -554,7 +613,10 @@ class Gateway:
             notifier=notify,
             on_close=self._on_close,
         )
-        self.approvals = Approvals(settings.approval_seconds, clock, notify)
+        # An approval for a while lasts the idle time of the groups at most.
+        self.approvals = Approvals(
+            settings.approval_seconds, clock, notify, max_allowance_seconds=settings.idle_seconds
+        )
 
     def _on_close(self, group: str, reason: str) -> None:
         # A closed group also loses its tools approved for a while: reopening it doesn't bring them back.
