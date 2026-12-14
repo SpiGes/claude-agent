@@ -132,11 +132,15 @@ class GatewayTestCase(unittest.TestCase):
 
     def decide_soon(self, gateway: Gateway, *args: str, approve: bool = True) -> threading.Thread:
         """Approve or deny the next waiting call from another thread, as the person would on the host."""
+        return self.decide_soon_on(gateway.approvals, *args, approve=approve)
+
+    def decide_soon_on(self, approvals: Approvals, *args: str, approve: bool = True) -> threading.Thread:
+        """Approve or deny the next waiting call of `approvals` from another thread."""
 
         def decide() -> None:
             for _ in range(500):
-                if gateway.approvals.pending_lines():
-                    gateway.approvals.decide(list(args), approve=approve)
+                if approvals.pending_lines():
+                    approvals.decide(list(args), approve=approve)
                     return
                 threading.Event().wait(0.01)
 
@@ -320,7 +324,7 @@ class ApprovalsTest(GatewayTestCase):
         thread.join()
 
     def test_timeout(self) -> None:
-        approvals = Approvals(0.05, self.clock, self.notifications.append)
+        approvals = Approvals(0.05, self.clock, self.notifications.append, max_allowance_seconds=3600)
         self.assertEqual(approvals.request(write_call()), (False, "no approval in time"))
         self.assertEqual(approvals.pending_lines(), [])
 
@@ -333,11 +337,11 @@ class ApprovalsTest(GatewayTestCase):
             (True, "approved for the tool"),
         )
         self.clock.now += 5 * 60
-        approvals_timeout = Approvals(0.05, self.clock, self.notifications.append)
+        approvals_timeout = Approvals(0.05, self.clock, self.notifications.append, max_allowance_seconds=3600)
         self.assertFalse(approvals_timeout.request(write_call("devops_pull_request_create_comment"))[0])
 
     def test_approval_for_the_tool_is_limited_to_the_agent(self) -> None:
-        approvals = Approvals(5, self.clock, self.notifications.append)
+        approvals = Approvals(5, self.clock, self.notifications.append, max_allowance_seconds=3600)
 
         def decide(*args: str, approve: bool) -> threading.Thread:
             def run() -> None:
@@ -358,6 +362,60 @@ class ApprovalsTest(GatewayTestCase):
         thread.join()
         self.assertEqual(approvals.request(write_call("devops_work_item_update")), (True, "approved for the tool"))
 
+    def test_approval_for_the_group(self) -> None:
+        approvals = Approvals(5, self.clock, self.notifications.append, max_allowance_seconds=3600)
+        thread = self.decide_soon_on(approvals, "--all", "5m")
+        self.assertEqual(approvals.request(write_call("devops_work_item_update")), (True, "approved"))
+        thread.join()
+        self.assertEqual(
+            approvals.request(write_call("devops_pull_request_create_comment")), (True, "approved for the group")
+        )
+        other_agent = ToolCall("devops", "DevOps", "devops_work_item_update", "", "{}", "agent dev 1")
+        other_group = ToolCall("confluence", "Confluence", "confluence_update_page", "", "{}", "agent dev 2")
+        for call in (other_agent, other_group):
+            with self.subTest(call=call):
+                thread = self.decide_soon_on(approvals, approve=False)
+                self.assertEqual(approvals.request(call), (False, "denied"))
+                thread.join()
+        self.clock.now += 5 * 60
+        thread = self.decide_soon_on(approvals, approve=False)
+        self.assertEqual(approvals.request(write_call("devops_pull_request_create_comment")), (False, "denied"))
+        thread.join()
+
+    def test_approval_for_a_while_is_limited_to_the_idle_time(self) -> None:
+        approvals = Approvals(5, self.clock, self.notifications.append, max_allowance_seconds=3600)
+        blocked = threading.Thread(target=approvals.request, args=(write_call(),), daemon=True)
+        blocked.start()
+        while not approvals.pending_lines():
+            threading.Event().wait(0.01)
+        for option in ("--tool", "--all"):
+            with (
+                self.subTest(option=option),
+                self.assertRaisesRegex(
+                    ValueError, "invalid time '61m' \\(maximum 1 h 00 min, the idle time of the groups\\)"
+                ),
+            ):
+                approvals.decide([option, "61m"], approve=True)
+        self.assertEqual(len(approvals.pending_lines()), 1)
+        self.assertEqual(
+            approvals.decide(["--all", "60m"], approve=True),
+            "Call 1 approved: devops_work_item_update, and the next calls of every tool of DevOps by the same agent "
+            "for 60 min",
+        )
+        blocked.join()
+
+    def test_the_gateway_limits_an_approval_for_a_while_to_its_idle_time(self) -> None:
+        settings = Settings(routes=(self.route,), idle_seconds=10 * 60, approval_seconds=5)
+        gateway = Gateway(settings, clock=self.clock, notifier=self.notifications.append)
+        blocked = threading.Thread(target=gateway.approvals.request, args=(write_call(),), daemon=True)
+        blocked.start()
+        while not gateway.approvals.pending_lines():
+            threading.Event().wait(0.01)
+        with self.assertRaisesRegex(ValueError, "invalid time '11m' \\(maximum 10 min"):
+            gateway.approvals.decide(["--tool", "11m"], approve=True)
+        gateway.approvals.decide(["--tool", "10m"], approve=True)
+        blocked.join()
+
     def test_decision_errors(self) -> None:
         with self.assertRaisesRegex(ValueError, "no call is waiting"):
             self.gateway.approvals.decide([], approve=True)
@@ -371,6 +429,9 @@ class ApprovalsTest(GatewayTestCase):
             (["x"], True, "invalid argument 'x'"),
             (["--tool", "5"], True, "invalid argument '--tool'"),
             (["--tool", "5m"], False, "invalid argument '--tool'"),
+            (["--all", "5m"], False, "invalid argument '--all'"),
+            (["--tool", "5m", "--all", "5m"], True, "invalid argument '--all'"),
+            (["--all", "5m", "--all", "5m"], True, "invalid argument '--all'"),
             (["1", "2"], True, "invalid argument '2'"),
         ):
             with self.subTest(args=args), self.assertRaisesRegex(ValueError, expected):
@@ -383,7 +444,7 @@ class ApprovalsTest(GatewayTestCase):
         def approve_at_once(_: str) -> None:
             approvals.decide([], approve=True)
 
-        approvals = Approvals(5, self.clock, approve_at_once)
+        approvals = Approvals(5, self.clock, approve_at_once, max_allowance_seconds=3600)
         with mock.patch.object(threading.Event, "wait", return_value=False):
             self.assertEqual(approvals.request(write_call()), (True, "approved"))
 
@@ -398,6 +459,19 @@ class ApprovalsTest(GatewayTestCase):
         refusal = self.gateway.check(self.route, tool_call("devops_work_item_update", work_item_id=1))
         thread.join()
         self.assertEqual(refusal, "the write call devops_work_item_update was denied on the host")
+
+    def test_closing_the_group_forgets_the_groups_approved(self) -> None:
+        self.gateway.allow("devops")
+        thread = self.decide_soon(self.gateway, "--all", "5m")
+        self.assertIsNone(self.gateway.check(self.route, tool_call("devops_work_item_update", work_item_id=1)))
+        thread.join()
+        self.assertIsNone(self.gateway.check(self.route, tool_call("devops_pull_request_create_comment")))
+        self.gateway.revoke("devops")
+        self.gateway.allow("devops")
+        thread = self.decide_soon(self.gateway, approve=False)
+        refusal = self.gateway.check(self.route, tool_call("devops_pull_request_create_comment"))
+        thread.join()
+        self.assertEqual(refusal, "the write call devops_pull_request_create_comment was denied on the host")
 
 
 class CheckTest(GatewayTestCase):
