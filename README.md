@@ -522,10 +522,10 @@ repo="$PWD"; cd services/<target>      # or tools/python/<tool>
 "$repo/.venv/bin/pip-audit" --require-hashes --disable-pip -r requirements.txt
 ```
 
-The npm lock, from `tools/npm`, with the public registry:
+The npm lock, from `tools/npm`, with the public registry. `npm update` updates the transitive packages within the ranges of the direct packages; `npm install` would keep every version of a lock that already matches `package.json`. A new version of a direct package is set in `package.json` first (exact version), then the same command updates the lock:
 
 ```bash
-npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org/ \
+npm update --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org/ \
   --before="$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)"
 npm audit --package-lock-only --registry=https://registry.npmjs.org/
 ```
