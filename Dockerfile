@@ -20,7 +20,7 @@ ARG DART_SASS_VERSION=1.102.0
 ARG DART_SASS_SHA256=2a2ce6036f94534b39356252b1a3d4aa7879ab139c73bf62f7c9b5beafcfc367
 
 # Node.js runtime, copied later instead of installed via apt to control the exact version.
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS node-source
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS node-source
 
 # Betterleaks: secret scanner, copied later from its official image (a static Go binary), so that Dependabot updates
 # it like the other base images (README, "Secret scanner").
