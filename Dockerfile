@@ -8,12 +8,12 @@
 # (README, "Dependencies"). They're redeclared (ARG without value) in the stage, just before the instruction that
 # uses them. The base images stay written in full in their FROM lines, which Dependabot updates.
 ARG GIT_PPA_FINGERPRINT=E1DD270288B4E6030699E45FA1715D88E1DF1F24
-ARG GH_VERSION=2.103.3
-ARG GH_SHA256=e3bafef96328d1a67de3a968bdfe1cc2ffd58cf6aba8b5e201356897ed06bb3d
-ARG REPORTGENERATOR_VERSION=5.5.11
-ARG ILSPYCMD_VERSION=11.1.0.9782
-ARG DOTNET_EF_VERSION=10.0.14
-ARG DOTNET_EF_SHA256=db038862c04a1e61cd470d607251651e9f167d84c403b12c2cc1841250ad88fd
+ARG GH_VERSION=2.106.0
+ARG GH_SHA256=d76d387b8fe7619b9b7bfdf40883fa2b38f6e80cf773a3f4b1fcd5e8070ab346
+ARG REPORTGENERATOR_VERSION=5.6.2
+ARG ILSPYCMD_VERSION=11.2.0.10050
+ARG DOTNET_EF_VERSION=10.0.16
+ARG DOTNET_EF_SHA256=c0b787bf1af90d874b251c800449049f408d891bb353fe6aa1aff9c36a596a8e
 ARG HELM_VERSION=v3.22.1
 ARG HELM_SHA256=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
 ARG DART_SASS_VERSION=1.102.0
@@ -164,9 +164,12 @@ RUN dotnet tool install dotnet-reportgenerator-globaltool --version "${REPORTGEN
 
 # .NET decompiler (`ilspycmd`), used to read the code of a NuGet package (e.g.
 # `ilspycmd -t <Namespace.Type> ~/.nuget/packages/<package>/<version>/lib/<tfm>/<assembly>.dll`) when the
-# behaviour of a library must be checked rather than assumed.
+# behaviour of a library must be checked rather than assumed. Since 11.2, the package ships a native binary per
+# runtime, extracted with the mode of the archive (owner execute only): the store is made readable and executable
+# for every user, since the agent doesn't run as root.
 ARG ILSPYCMD_VERSION
 RUN dotnet tool install ilspycmd --version "${ILSPYCMD_VERSION}" --tool-path /opt/dotnet-tools \
+    && chmod -R a+rX /opt/dotnet-tools/.store/ilspycmd \
     && ln -s /opt/dotnet-tools/ilspycmd /usr/local/bin/ilspycmd
 
 # EF Core command-line tools (`dotnet ef`), used to create and check the migrations of the SpiGes repositories
