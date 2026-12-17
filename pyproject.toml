@@ -24,6 +24,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Command-line tools: they talk to the person (or to Git) through their standard output.
 "broker/*" = ["T201"]
+# Scripts of the skills: command-line tools, run by path from the folder of their skill, which isn't a package.
+"profiles/*/.claude/skills/*/*.py" = ["INP001", "T201"]
 # The tests keep the unittest style, like the tests of the SAS toolkit.
 "tests/*" = [
     "D",        # test names describe the tests

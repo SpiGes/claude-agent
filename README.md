@@ -513,14 +513,17 @@ example-package==2.3.1
 
 **Advisories.** Each lock is checked before a merge, in the virtual environment of the clone (see "Development"): `pip-audit` for the Python locks, `npm audit` for the npm lock. An advisory is checked against the code that runs (is the vulnerable function reached by the tool or the service?) before a version is kept.
 
-A Python lock is updated by hand from the folder of the lock, with the tools of the clone:
+A Python lock is updated by hand from the folder of the lock, with the tools of the clone. `pip-compile` keeps the versions of the existing `requirements.txt` unless it's told to update them: `--upgrade-package <package>` updates one package (e.g. a transitive package with an advisory), `--upgrade` updates every package (full update, once a month, with "Full update of the Python locks" in the commit message):
 
 ```bash
 repo="$PWD"; cd services/<target>      # or tools/python/<tool>
 "$repo/.venv/bin/pip-compile" --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url \
-  --pip-args "--only-binary=:all: --uploaded-prior-to=P14D" -o requirements.txt requirements.in
+  --pip-args "--only-binary=:all: --uploaded-prior-to=P14D" \
+  --upgrade-package <package> -o requirements.txt requirements.in   # or --upgrade
 "$repo/.venv/bin/pip-audit" --require-hashes --disable-pip -r requirements.txt
 ```
+
+The skill `dependency-updates` of the dev profile runs these checks and commands: inventory of both images, report with a verdict per item, comment on the pull requests of Dependabot (the user approves and merges), application of the selected updates, and check of the tools after the rebuild.
 
 The npm lock, from `tools/npm`, with the public registry. `npm update` updates the transitive packages within the ranges of the direct packages; `npm install` would keep every version of a lock that already matches `package.json`. A new version of a direct package is set in `package.json` first (exact version), then the same command updates the lock:
 
