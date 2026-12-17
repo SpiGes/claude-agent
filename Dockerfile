@@ -164,9 +164,12 @@ RUN dotnet tool install dotnet-reportgenerator-globaltool --version "${REPORTGEN
 
 # .NET decompiler (`ilspycmd`), used to read the code of a NuGet package (e.g.
 # `ilspycmd -t <Namespace.Type> ~/.nuget/packages/<package>/<version>/lib/<tfm>/<assembly>.dll`) when the
-# behaviour of a library must be checked rather than assumed.
+# behaviour of a library must be checked rather than assumed. Since 11.2, the package ships a native binary per
+# runtime, extracted with the mode of the archive (owner execute only): the store is made readable and executable
+# for every user, since the agent doesn't run as root.
 ARG ILSPYCMD_VERSION
 RUN dotnet tool install ilspycmd --version "${ILSPYCMD_VERSION}" --tool-path /opt/dotnet-tools \
+    && chmod -R a+rX /opt/dotnet-tools/.store/ilspycmd \
     && ln -s /opt/dotnet-tools/ilspycmd /usr/local/bin/ilspycmd
 
 # EF Core command-line tools (`dotnet ef`), used to create and check the migrations of the SpiGes repositories
