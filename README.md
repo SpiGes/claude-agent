@@ -489,9 +489,27 @@ Every input of the two images has an exact version, except the apt packages: the
 | Ubuntu packages, Git (PPA) | Signed repositories, latest version at the build | Monthly rebuild (below) |
 | Claude Code | Latest version | Updates itself (see Installation details) |
 
-**Cooldown.** A new release is adopted once it's at least 14 days old: a compromised release is usually found and withdrawn within days. A release that fixes a security advisory is adopted at once, when it's published with an attestation of its origin (e.g. trusted publishing on PyPI) and no advisory concerns it; for a Python package, it's then pinned in the `requirements.in` of its lock, with the advisory it fixes. The release notes are read before a version is chosen.
+**Cooldown.** A new release is adopted once it's at least 14 days old: a compromised release is usually found and withdrawn within days. The release notes are read before a version is chosen.
 
-**Dependabot** (`.github/dependabot.yml`) proposes the new versions of the base images, of the Python locks and of the npm lock in pull requests, weekly, with the cooldown of 14 days; its security updates aren't delayed. Its alerts and security updates are enabled in the settings of the repository (Code security). A pull request of Dependabot is reviewed like any other: release notes, advisories (below), images rebuilt and tested on the host. The cooldown of Dependabot applies to the package it updates, not necessarily to the transitive packages of the regenerated lock: these are checked too (publication date, advisories), or the lock is generated again by hand with the commands below. A new major of Node.js isn't proposed (`ignore` rule): it's adopted by hand once it's an LTS release, since a major is "Current" for its first six months while the LTS line in use keeps getting its security releases. `oracledb` is also pinned in `requirements-dev.txt` and `.pre-commit-config.yaml` (types for mypy and pyright), which Dependabot doesn't update: they're set to the version of `services/oracle/requirements.txt` in the same change, or right after.
+**Security exception.** A release that fixes a security advisory is adopted before the end of the cooldown only when all these conditions are met:
+
+- An advisory published by a third party (reviewed GHSA, NVD, bulletin of the vendor) names the affected versions and the fixed version. The release notes of the release itself aren't enough: a malicious release can present itself as a security fix
+- The vulnerable code is reached by the tool or the service, or this can't be excluded. When it isn't reached, an early adoption brings no benefit, only the risk, and the normal cooldown applies
+- The release is at least 3 days old, unless the advisory reports an active exploitation (e.g. listed in the CISA KEV catalog)
+- The diff between the pinned version and the new one is read when the package ships readable source code (pure Python, JavaScript): it contains the announced fix, and no new install script or network call
+- The release is published with an attestation of its origin (e.g. trusted publishing on PyPI), and no advisory concerns it. The attestation proves that the package was built by the CI of the project, not that this CI wasn't compromised: it's required, but not enough on its own
+
+The security releases of major vendors, signed and published on their usual schedule (e.g. the .NET images of Microsoft on MCR on Patch Tuesday, the security releases of Node.js), only need the first condition and the check of their signature or registry.
+
+A Python package adopted this way is pinned in the `requirements.in` of its lock, with a comment that gives the advisory, why the vulnerable code is reached, the age of the release at adoption, whether the diff was read, and the attestation. The pin is removed once the release is 14 days old and the lock has caught up. For an image, the same content goes to the description of the pull request. For example:
+
+```text
+# example-package 2.3.1 fixes GHSA-xxxx-xxxx-xxxx (high) of 2.3.0: reached by the parsing of the Confluence pages
+# of mcp-atlassian; adopted at 4 days, diff read; trusted publishing attested on PyPI. Pin removed after 14 days.
+example-package==2.3.1
+```
+
+**Dependabot** (`.github/dependabot.yml`) proposes the new versions of the base images, of the Python locks and of the npm lock in pull requests, weekly, with the cooldown of 14 days; its security updates are proposed at once, and merged under the security exception above. Its alerts and security updates are enabled in the settings of the repository (Code security). A pull request of Dependabot is reviewed like any other: release notes, advisories (below), images rebuilt and tested on the host. The cooldown of Dependabot applies to the package it updates, not necessarily to the transitive packages of the regenerated lock: these are checked too (publication date, advisories), or the lock is generated again by hand with the commands below. A new major of Node.js isn't proposed (`ignore` rule): it's adopted by hand once it's an LTS release, since a major is "Current" for its first six months while the LTS line in use keeps getting its security releases. `oracledb` is also pinned in `requirements-dev.txt` and `.pre-commit-config.yaml` (types for mypy and pyright), which Dependabot doesn't update: they're set to the version of `services/oracle/requirements.txt` in the same change, or right after.
 
 **Advisories.** Each lock is checked before a merge, in the virtual environment of the clone (see "Development"): `pip-audit` for the Python locks, `npm audit` for the npm lock. An advisory is checked against the code that runs (is the vulnerable function reached by the tool or the service?) before a version is kept.
 
