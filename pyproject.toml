@@ -1,4 +1,5 @@
-# Configuration of the development tools of the Python code of the image (broker/) and its tests (tests/).
+# Configuration of the development tools of the Python code of the image (broker/), of the check of a rebuilt image
+# (scripts/), and of their tests (tests/).
 # The code runs in the containers with the Python of the image (3.12) and the standard library only: the tools are
 # only installed in the development virtual environment (requirements-dev.txt), never in the image.
 
@@ -9,7 +10,7 @@ target-version = ["py312"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-src = ["broker", "tests"]
+src = ["broker", "scripts", "tests"]
 
 [tool.ruff.lint]
 # Every rule, so that the new rules of ruff apply too; each exception below is justified.
@@ -24,6 +25,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Command-line tools: they talk to the person (or to Git) through their standard output.
 "broker/*" = ["T201"]
+# The check of the image is a command-line tool too, run from the clone, not a package.
+"scripts/*" = ["INP001", "T201"]
 # The tests keep the unittest style, like the tests of the SAS toolkit.
 "tests/*" = [
     "D",        # test names describe the tests
@@ -39,17 +42,17 @@ ignore = [
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["broker", "tests"]
+files = ["broker", "scripts", "tests"]
 mypy_path = "broker"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["broker"]
+pythonpath = ["broker", "scripts"]
 addopts = "--cov --cov-report=term-missing"
 
 [tool.coverage.run]
 branch = true
-source = ["broker"]
+source = ["broker", "scripts"]
 
 [tool.coverage.report]
 fail_under = 90
@@ -60,6 +63,7 @@ exclude_also = ['if __name__ == "__main__":']
 exclude_dirs = ["tests"]
 
 [tool.pyright]
-# Same strict checks as Pylance in VS Code. The modules of broker/ are imported as top-level modules by the tests.
-extraPaths = ["broker"]
+# Same strict checks as Pylance in VS Code. The modules of broker/ and scripts/ are imported as top-level modules by
+# the tests.
+extraPaths = ["broker", "scripts"]
 typeCheckingMode = "strict"
