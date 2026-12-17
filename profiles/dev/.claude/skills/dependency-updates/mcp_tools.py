@@ -2,10 +2,14 @@ r"""Lists the MCP tools declared in an unpacked wheel, with their readOnlyHint, 
 
 Usage: python3 -I mcp_tools.py <unpacked wheel folder>
 
-Every function decorated with `<something>.tool(...)` is printed as `<module>\t<tool name>\t<RO|RW|?>`, sorted:
+Every function decorated with `<something>.tool(...)` or `<something>.tool` is printed as
+`<module>\t<tool name>\t<RO|RW|?>`, sorted:
 - the tool name is the `name=` argument of the decorator when it's a string literal, else the function name
 - RO / RW: `readOnlyHint` is true / false in the `annotations=` argument (dict or ToolAnnotations(...)); `?` when
   the decorator doesn't set it
+
+A tool registered by a call (`<something>.add_tool(...)`) can't be read this way: each call is reported on stderr
+with its module and line, to be checked by hand.
 
 The names are the ones declared in the code: a server can add a prefix when it mounts a sub-server (e.g.
 mcp-atlassian prefixes `jira_` and `confluence_`). The output of two versions is compared with `diff`; only the
@@ -31,28 +35,36 @@ def _read_only_hint(annotations: ast.expr) -> str:
     return "?"
 
 
+def _tool_line(module: str, function: ast.FunctionDef | ast.AsyncFunctionDef, decorator: ast.expr) -> str | None:
+    if isinstance(decorator, ast.Attribute) and decorator.attr == "tool":
+        return f"{module}\t{function.name}\t?"
+    if not (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)):
+        return None
+    if decorator.func.attr != "tool":
+        return None
+    name, hint = function.name, "?"
+    for keyword in decorator.keywords:
+        if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
+            name = str(keyword.value.value)
+        elif keyword.arg == "annotations":
+            hint = _read_only_hint(keyword.value)
+    return f"{module}\t{name}\t{hint}"
+
+
 def _tools(path: Path, root: Path) -> list[str]:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, UnicodeDecodeError):
         return []
     module = ".".join(path.relative_to(root).with_suffix("").parts)
-    lines = []
+    lines: list[str] = []
     for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for decorator in node.decorator_list:
-            if not (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)):
-                continue
-            if decorator.func.attr != "tool":
-                continue
-            name, hint = node.name, "?"
-            for keyword in decorator.keywords:
-                if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
-                    name = str(keyword.value.value)
-                elif keyword.arg == "annotations":
-                    hint = _read_only_hint(keyword.value)
-            lines.append(f"{module}\t{name}\t{hint}")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_tool":
+            print(f"warning: {module}:{node.lineno}: add_tool() call, check by hand", file=sys.stderr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            lines.extend(
+                line for decorator in node.decorator_list if (line := _tool_line(module, node, decorator)) is not None
+            )
     return lines
 
 
