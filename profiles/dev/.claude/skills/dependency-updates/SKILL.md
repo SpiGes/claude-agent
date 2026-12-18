@@ -83,7 +83,8 @@ For each input with a newer version, and for each pull request of Dependabot:
 7. **Integrity.** The published checksum exists for the new file (checksums file of the release, `.sha256sum` of
    Helm, catalog of nuget.org, digest of the image). `age` also needs the Sigsum proof of the README.
 8. **Runtime.** A change of packaging (e.g. a .NET tool that ships a native binary since `ilspycmd` 11.2, extracted
-   with owner-only execute) is noted for the check of step 6 as the non-root user of the agent.
+   with owner-only execute) is noted for the analysis of step 6, whose script runs the tools as the non-root user
+   of the agent.
 
 Python locks: a transitive package with an advisory gets a targeted update (`--upgrade-package`) when a fixed
 version meets the cooldown. A full update (`--upgrade`) is proposed when the last one is more than a month old:
@@ -169,19 +170,37 @@ For the selected items only:
 
 ## 6. Check after the rebuild
 
-When the user says the image was rebuilt and the agent restarted:
+When the user says the image was rebuilt and the agent restarted, the image is checked with the script of the
+README, chapter "Image check", run as the user of the agent from the worktree of the update (the clone the image
+was built from):
 
-1. **Fresh image.** The version of each changed tool is the new one, and the install time of a changed layer (e.g.
-   `stat -c '%y' /opt/dotnet-tools/.store/<tool>`) is later than the change; the layers before the first changed
-   step keep their old time from the build cache. A changed tool with its old version or time means that the image
-   wasn't rebuilt, or that another image was built; the start of the container is `ps -o lstart= -p 1`.
-2. **Tools, as the agent user.** `gh --version`, `dotnet-ef --version`, `reportgenerator -help`,
-   `ilspycmd --version` and a listing (`ilspycmd -l c <a .dll of the runtime>`), `helm version`, `sass --version`,
-   `node --version`, `semgrep --version`, `betterleaks version`, `yq --version`, `ast-grep --version`, and a
-   diagram rendered with `mmdc` (Puppeteer configuration with `--no-sandbox`, see the profile CLAUDE.md).
-3. **Services.** One read-only call per MCP server (e.g. `devops_pull_request_list`, `confluence_search`,
-   `jira_get_all_projects`). A closed group of the gateway is opened by the user (`claude_secret allow <group>`).
-   A `401` of one server while another server of the same image answers points to its token, not to the update.
-4. The result is added to the "Tests" chapter of the pull request.
+```bash
+python3 scripts/check_image.py --services
+```
+
+For a pull request of Dependabot, the clone is a worktree checked out on the commit of its branch that the user
+built, given with `--repo <clone>` when the script runs from another clone. The script checks the versions of the
+`Dockerfile` and of the locks, runs each tool on sample files, compares the content of the image with the clone,
+and calls each MCP server through the gateway: none of these checks is repeated by hand. It prints one line per
+check (OK, FAIL or SKIP), then a summary line (`<n> OK, <n> FAIL, <n> SKIP`).
+
+1. **FAIL.** Each failure is analysed before the result is reported:
+   - content or packages that differ from the clone ("not rebuilt, or built from another branch"), or a version
+     that is still the one before the update (`<old>, expected <new>`): the image wasn't rebuilt, or was built from
+     another branch or commit; the user is asked which clone and branch were built, and the check runs again on the
+     right image or with the right `--repo`
+   - a tool that fails as the agent user (e.g. a native binary without execute permission for others, see step 2,
+     "Runtime"), or a version that is neither the old nor the new one: a defect of the update, fixed in its branch
+     before the merge
+   - `401` of a server: its token, not the image, when the other servers answer; reported to the user
+   - any other failure is reported with its line, and the cause is checked before a verdict
+2. **SKIP of a closed group.** The user is asked to open the group (`claude_secret allow <group>`), then the script
+   runs again. A SKIP that stays is reported as a server not checked.
+3. **Services image.** The script has no check of its own for the services image: `--services` covers it through
+   its MCP servers (list of the tools, one read-only call). It doesn't read the versions of the services image: a
+   server that answers after its update is the check, and the tools it lists were compared in step 2
+   ("MCP servers") before the merge.
+4. **Result.** The summary line of the script, with the FAIL and SKIP lines and their analysis, is added to the
+   "Tests" chapter of the pull request.
 
 After the merge, the clean-up is done with the `work-item-cleanup` skill.
