@@ -1,4 +1,4 @@
-# Checks of the Python code before each commit; installed with "pre-commit install" (see README.md, "Development").
+# Checks of the Python code, run before each push by githooks/pre-push (see README.md, "Development").
 # The hooks run in environments created by pre-commit: keep the versions in line with requirements-dev.txt.
 repos:
   - repo: local
