@@ -739,7 +739,10 @@ The Git hook `githooks/pre-push` (enabled by `core.hooksPath` above) runs `scrip
 - **pre-commit**: the hooks of `.pre-commit-config.yaml`, on the files changed by these commits. pre-commit is taken from the first virtual environment that runs on the current side: `.venv` of the worktree, `.venv` of the main clone, `~/.cache/agent-venvs/claude-agent`, then the `PATH`
 - **Betterleaks**: a scan for secrets of these commits, with the findings redacted (`--redact`), since the repository is public. Betterleaks is part of the agent image; on the host, it's taken from the `PATH`
 
-A failing check, or a secret found, refuses the push. A tool that can't be found or run doesn't refuse it: its check is skipped, and a framed `WARNING` says which check was skipped and how to install the tool; the last line of the hook lists the skipped checks again.
+A failing check, or a secret found, refuses the push. A tool that can't be found or run is reported by a framed `WARNING` that says how to install it:
+
+- On the host, its check is skipped and the push goes on; the last line of the hook lists the skipped checks again
+- In the container of the agent (strict mode, recognized by the `AGENT_SLOT` variable that `launch.sh` sets), the push is refused: the tools are part of the image and of the agent venv there, so a missing tool is an error, and the agent can't overlook a warning in a filtered output. The dev profile also denies `git push --no-verify` in its `settings.json`
 
 Limits:
 

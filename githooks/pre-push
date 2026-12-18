@@ -2,6 +2,11 @@
 # Git pre-push hook of the repository, enabled once per clone with "git config core.hooksPath githooks" (see README,
 # "Development"). Runs the checks of scripts/pre_push.py on the pushed commits; a failing check refuses the push.
 if ! command -v python3 >/dev/null 2>&1; then
+    # AGENT_SLOT: container of the agent (launch.sh), where the tools are expected: strict mode, as in pre_push.py.
+    if [ -n "${AGENT_SLOT:-}" ]; then
+        echo "!!! WARNING pre-push: python3 not found: the push is REFUSED (container of the agent)." >&2
+        exit 1
+    fi
     echo "!!! WARNING pre-push: python3 not found: every check of the push is SKIPPED." >&2
     exit 0
 fi

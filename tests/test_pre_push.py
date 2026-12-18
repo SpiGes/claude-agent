@@ -251,6 +251,23 @@ class MainTests(RepositoryTestCase):
         self.assertIn("WARNING pre-push: betterleaks not found", text)
         self.assertIn("SKIPPED: betterleaks, pre-commit", text)
 
+    def test_missing_tools_refuse_the_push_in_the_container_of_the_agent(self) -> None:
+        write_tool(self.bin / "betterleaks")
+        self.environ["AGENT_SLOT"] = "1"
+        code, text = self.run_main([self.push_line(self.commit("b.py"))])
+        self.assertEqual(code, 1)
+        self.assertIn("pre-commit not found: the push is REFUSED (container of the agent", text)
+        self.assertNotIn("betterleaks not found", text)
+        self.assertIn("missing in the container of the agent: pre-commit: the push is refused", text)
+
+    def test_every_check_passes_in_the_container_of_the_agent(self) -> None:
+        write_tool(self.bin / "pre-commit")
+        write_tool(self.bin / "betterleaks")
+        self.environ["AGENT_SLOT"] = "1"
+        code, text = self.run_main([self.push_line(self.commit("b.py"))])
+        self.assertEqual(code, 0)
+        self.assertIn("all checks passed", text)
+
     def test_every_check_passes(self) -> None:
         write_tool(self.bin / "pre-commit")
         write_tool(self.bin / "betterleaks")

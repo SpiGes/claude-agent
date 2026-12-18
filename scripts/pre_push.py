@@ -5,9 +5,12 @@ For each pushed ref, the commits that the remote doesn't have yet are checked:
 - pre-commit: the hooks of .pre-commit-config.yaml, on the files changed by these commits
 - Betterleaks: a scan for secrets of these commits, with the findings redacted
 
-A failing check refuses the push. A tool that can't be found or run doesn't refuse it: its check is skipped, with a
-visible warning that says how to install the tool. The same script runs from the host and from the container of the
-agent: pre-commit is taken from the first virtual environment that runs on the current side (see find_pre_commit).
+A failing check refuses the push. A tool that can't be found or run is reported with a visible warning that says how
+to install it: on the host, its check is skipped and the push goes on; in the container of the agent (AGENT_SLOT set by
+launch.sh), where the tools are always expected, the push is refused (strict mode).
+
+The same script runs from the host and from the container of the agent: pre-commit is taken from the first virtual
+environment that runs on the current side (see find_pre_commit).
 Uses the standard library only.
 """
 
@@ -24,6 +27,8 @@ PREFIX: Final = "pre-push:"
 BANNER_WIDTH: Final = 100
 AGENT_VENV: Final = Path(".cache/agent-venvs/claude-agent")
 VERSION_TIMEOUT_SECONDS: Final = 30
+# Set by launch.sh in the container of the agent only: the missing tools then refuse the push.
+STRICT_MODE_VARIABLE: Final = "AGENT_SLOT"
 # Exit code asked from Betterleaks for a finding, so that a finding and an error of the tool are told apart.
 LEAKS_EXIT_CODE: Final = 2
 
@@ -255,14 +260,23 @@ def main(
         "pre-commit": find_pre_commit(repository, Path(environ.get("HOME", "~")).expanduser(), search_path),
         "betterleaks": find_betterleaks(search_path),
     }
+    strict = STRICT_MODE_VARIABLE in environ
+    refused = "the push is REFUSED (container of the agent, where the tools are expected)."
     if tools["pre-commit"] is None:
-        warn(output, "pre-commit not found: the checks of .pre-commit-config.yaml are SKIPPED.", PRE_COMMIT_HINT)
+        skipped_checks = "the checks of .pre-commit-config.yaml are SKIPPED."
+        warn(output, f"pre-commit not found: {refused if strict else skipped_checks}", PRE_COMMIT_HINT)
     if tools["betterleaks"] is None:
-        warn(output, "betterleaks not found: the scan for secrets is SKIPPED.", BETTERLEAKS_HINT)
+        skipped_scan = "the scan for secrets is SKIPPED."
+        warn(output, f"betterleaks not found: {refused if strict else skipped_scan}", BETTERLEAKS_HINT)
     passed = True
     for update in updates:
         passed = check_update(update, remote, repository, tools, output) and passed
     skipped = sorted(name for name, tool in tools.items() if tool is None)
+    if strict and skipped:
+        print(
+            f"{PREFIX} missing in the container of the agent: {', '.join(skipped)}: the push is refused.", file=output
+        )
+        return 1
     if not passed:
         print(f"{PREFIX} a check failed: the push is refused.", file=output)
         return 1
