@@ -27,6 +27,8 @@ ignore = [
 "broker/*" = ["T201"]
 # The check of the image is a command-line tool too, run from the clone, not a package.
 "scripts/*" = ["INP001", "T201"]
+# Scripts of the skills: command-line tools, run by path from the folder of their skill, which isn't a package.
+"profiles/*/.claude/skills/*/*.py" = ["INP001", "T201"]
 # The tests keep the unittest style, like the tests of the SAS toolkit.
 "tests/*" = [
     "D",        # test names describe the tests
