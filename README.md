@@ -513,14 +513,19 @@ example-package==2.3.1
 
 **Advisories.** Each lock is checked before a merge, in the virtual environment of the clone (see "Development"): `pip-audit` for the Python locks, `npm audit` for the npm lock. An advisory is checked against the code that runs (is the vulnerable function reached by the tool or the service?) before a version is kept.
 
-A Python lock is updated by hand from the folder of the lock, with the tools of the clone:
+A Python lock is updated by hand from the folder of the lock, with the tools of the clone. `pip-compile` keeps the versions of the existing `requirements.txt` unless it's told to update them: `--upgrade-package <package>` updates one package (e.g. a transitive package with an advisory), `--upgrade` updates every package (full update, once a month, with "Full update of the Python locks" in the commit message). A new version of a direct package is set in `requirements.in` first (`==`), since `--upgrade-package` doesn't go beyond its pin:
 
 ```bash
 repo="$PWD"; cd services/<target>      # or tools/python/<tool>
 "$repo/.venv/bin/pip-compile" --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url \
-  --pip-args "--only-binary=:all: --uploaded-prior-to=P14D" -o requirements.txt requirements.in
+  --pip-args "--only-binary=:all: --uploaded-prior-to=P14D" \
+  --upgrade-package <package> -o requirements.txt requirements.in   # or --upgrade
 "$repo/.venv/bin/pip-audit" --require-hashes --disable-pip -r requirements.txt
 ```
+
+A pin of the security exception is younger than 14 days: `--uploaded-prior-to=P14D` excludes it, and the command fails. Its targeted update replaces `P14D` with a time just after the upload of the release (e.g. `--uploaded-prior-to=2026-12-16T14:00:00Z`), without `--upgrade`: the other packages keep the versions of the lock. The diff of the lock is then checked: only this package changes, and each new dependency it brings is checked like a transitive package (date, advisories). The full update waits until the release is 14 days old.
+
+The skill `dependency-updates` of the dev profile runs these checks and commands: inventory of both images, report with a verdict per item, comment on the pull requests of Dependabot (the user approves and merges), application of the selected updates, and check of the tools after the rebuild.
 
 The npm lock, from `tools/npm`, with the public registry. `npm update` updates the transitive packages within the ranges of the direct packages; `npm install` would keep every version of a lock that already matches `package.json`. A new version of a direct package is set in `package.json` first (exact version), then the same command updates the lock:
 
