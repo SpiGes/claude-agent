@@ -485,9 +485,9 @@ python3 scripts/check_image.py --services   # from the clone the image was built
 - **Tools**: each tool does its job on small sample files in a temporary folder (a listing of a runtime assembly with `ilspycmd`, a chart rendered with `helm`, a diagram with `mmdc`, a fake token found by `betterleaks`, and so on), so that a tool that only runs as root, or that misses a file, fails
 - **Environment**: not root, commands of the image on the `PATH`, variables (`PUPPETEER_CACHE_DIR`, `NODE_EXTRA_CA_CERTS`, CA bundle), certificates of `certs/` in the CA bundle, HTTPS from Python and Node.js (`--offline` skips it)
 - **Content**: the files that the `Dockerfile` copies into the image and the packages of the npm and Python tools, dependencies included, are the ones of the clone (an npm package for another platform may be absent). A difference means that the agent image wasn't rebuilt, or was built from another branch; the clone to compare with is given with `--repo <clone>`
-- **Services** (`--services`): each MCP server lists its tools through the gateway, and answers one read-only call when its group is open (`claude_secret allow <group>`); a closed group is skipped. The result of the call isn't printed, only whether it succeeded. A `401` points to the token of the server, not to the image
+- **Services** (`--services`): each MCP server lists its tools through the gateway, and answers one read-only call when its group is open (`claude_secret allow <group>`); a closed group is skipped. The result of the call isn't printed, only whether it succeeded, and the first line of an error. A `401` points to the token of the server, not to the image
 
-One line per check (OK, FAIL or SKIP), then a summary; the exit code is 1 when a check fails. The service images have no check of their own: the `--services` part covers them through their MCP servers.
+One line per check (OK, FAIL or SKIP), then a summary; the exit code is 1 when a check fails. The service images have no check of their own: the `--services` part covers them through their MCP servers. Not checked: the patch version of the .NET SDK (its tag is pinned by a digest, which isn't visible in the container), and the versions of git, Claude Code and the apt packages, which aren't pinned: these tools are only checked by their use.
 
 ## Dependencies
 
@@ -546,7 +546,7 @@ npm update --package-lock-only --ignore-scripts --registry=https://registry.npmj
 npm audit --package-lock-only --registry=https://registry.npmjs.org/
 ```
 
-`--uploaded-prior-to=P14D` and `--before` apply the cooldown to every package of the lock, transitive ones included. Then the images are rebuilt and tested (see "Image check"). An update of `mcp-atlassian` or `mcp-devops-onpremise` also checks the names of their tools: the policies of the gateway (`broker/claude_gateway.py`) and the `deny` and `ask` rules of `profiles/dev/settings.json` refer to them, and a renamed tool would escape them.
+`--uploaded-prior-to=P14D` and `--before` apply the cooldown to every package of the lock, transitive ones included. Then the images are rebuilt and started (see "MCP gateway", Setup), and checked (see "Image check"). An update of `mcp-atlassian` or `mcp-devops-onpremise` also checks the names of their tools: the policies of the gateway (`broker/claude_gateway.py`) and the `deny` and `ask` rules of `profiles/dev/settings.json` refer to them, and a renamed tool would escape them.
 
 **Monthly rebuild.** The Ubuntu packages and Git get their security updates only when their layers are built again. Once a month, and when an advisory concerns one of them, both images are rebuilt without cache (a new digest of a base image comes through Dependabot, and is pulled by the next build):
 

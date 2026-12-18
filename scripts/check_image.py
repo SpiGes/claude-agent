@@ -17,6 +17,7 @@ printed, only whether it succeeded. Uses the standard library only.
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -338,6 +339,7 @@ def tool_checks(assembly: str, token: str) -> list[ToolCheck]:
             "betterleaks",
             ("betterleaks", "dir", "leak.txt", "--redact", "--no-banner"),
             {"leak.txt": f'token = "{token}"\n'},
+            expect=r"leaks found: 1",
             exit_code=1,
         ),
         ToolCheck("git", ("git", "init", "sample"), expect=r"Initialized empty Git repository"),
@@ -601,7 +603,7 @@ def check_services(
         name = f"service {server} tools/list"
         try:
             count = lister(gateway, server)
-        except (mcp_call.CallError, OSError) as error:
+        except (mcp_call.CallError, OSError, http.client.HTTPException) as error:
             yield classify_error(str(error), name)
             continue
         yield Result("OK" if count else "FAIL", name, f"{count} tools")
@@ -611,7 +613,7 @@ def check_services(
         name = f"service {server} {tool}"
         try:
             is_error, text = caller(gateway, server, tool, arguments)
-        except (mcp_call.CallError, OSError) as error:
+        except (mcp_call.CallError, OSError, http.client.HTTPException) as error:
             yield classify_error(str(error), name)
             continue
         yield classify_error(text, name) if is_error else Result("OK", name, "answered (result not shown)")

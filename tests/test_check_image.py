@@ -1,5 +1,7 @@
+import http.client
 import io
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -317,6 +319,20 @@ class ContentTest(TempTest):
         for source, _ in check_image.COPIED_FILES:
             self.assertTrue((check_image.REPOSITORY / source).is_file(), source)
 
+    def test_copied_files_match_the_dockerfile(self) -> None:
+        # Every COPY of a file of the clone into the image, except the locks copied to /tmp for the install only.
+        dockerfile = (check_image.REPOSITORY / "Dockerfile").read_text(encoding="utf-8")
+        copied: set[tuple[str, str]] = set()
+        for line in dockerfile.splitlines():
+            words = [word for word in line.split() if not word.startswith("--chmod=")]
+            if not words or words[0] != "COPY" or any(word.startswith("--from=") for word in words):
+                continue
+            *sources, target = words[1:]
+            if target.startswith("/tmp/"):
+                continue
+            copied |= {(source, target + Path(source).name if target.endswith("/") else target) for source in sources}
+        self.assertEqual(copied, set(check_image.COPIED_FILES))
+
     def test_locked_packages(self) -> None:
         repo = make_repo(self.root)
         self.assertEqual(locked_packages(repo / "tools/python/yq/requirements.txt"), {"yq==4.4.5", "pyyaml==6.0.3"})
@@ -390,6 +406,9 @@ class ServicesTest(unittest.TestCase):
             if server == "devops":
                 message = "group 'devops' is closed"
                 raise CallError(message)
+            if server == "sas":
+                status_line = "garbage"
+                raise http.client.BadStatusLine(status_line)
             return 0 if server == "oracle" else 3
 
         calls: list[str] = []
@@ -416,13 +435,19 @@ class ServicesTest(unittest.TestCase):
                 "service confluence confluence_search": "SKIP",
                 "service keycloak tools/list": "OK",
                 "service keycloak keycloak_profiles": "OK",
-                "service sas tools/list": "OK",
+                "service sas tools/list": "FAIL",
                 "service oracle tools/list": "FAIL",
                 "service oracle oracle_query": "OK",
             },
         )
         self.assertNotIn("devops_work_item_type_get", calls)
         self.assertFalse(any("secret result" in result.line() for result in results))
+
+    def test_servers_match_launch(self) -> None:
+        launch = (check_image.REPOSITORY / "launch.sh").read_text(encoding="utf-8")
+        match = re.search(r'^export AGENT_MCP_SERVERS="([^"]*)"', launch, re.MULTILINE)
+        self.assertIsNotNone(match)
+        self.assertEqual(tuple(match.group(1).split()) if match else (), check_image.SERVERS)
 
     def test_list_tools(self) -> None:
         with mock.patch("mcp_call.Session") as session_class:
