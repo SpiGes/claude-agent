@@ -190,7 +190,12 @@ def scan_secrets(tool: Path, repository: Path, update: RefUpdate, remote: str, o
         print(f"{PREFIX} Betterleaks found a secret in the pushed commits (see above).", file=output)
         return False
     if completed.returncode != 0:
-        print(f"{PREFIX} Betterleaks failed (exit code {completed.returncode}).", file=output)
+        print(
+            f"{PREFIX} Betterleaks failed (exit code {completed.returncode}). In a partial clone (blob:none), an error"
+            " 'unable to read <sha>' means that the content of a file isn't local yet: 'git show <sha>' downloads"
+            " it, then push again.",
+            file=output,
+        )
         return False
     return True
 

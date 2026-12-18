@@ -744,7 +744,11 @@ A failing check, or a secret found, refuses the push. A tool that can't be found
 Limits:
 
 - pre-commit checks the files of the working tree, as its own hooks do: a push of a commit that isn't checked out (e.g. `git push origin other-branch`) is checked on the files of the current one, with a warning
+- pre-commit hooks that fix files (e.g. black) rewrite them in the working tree when they fail: the push is refused, and the changes are shown and left to commit
 - The commits are compared with the remote refs known locally: without a recent `git fetch`, commits that the remote already has are checked again; a push to a URL instead of a remote name checks the whole history of the ref
+- A commit that a remote ref known locally already holds isn't checked again, even when it reached the remote without the hook (e.g. a push from a clone without the hook): such commits are checked by hand, e.g. `betterleaks git --redact --log-opts="origin/master..HEAD" .`
+- git looks for the hook in the `githooks/` folder of the checked-out branch: a branch created before the hook was added has none, and a push from its worktree runs no check, without a warning, until the branch is rebased on `master`
+- The clone is a partial clone (`blob:none`): Betterleaks doesn't download a file content that isn't local yet (`unable to read <sha>`), and fails; the push is refused, and the hook says to download it with `git show <sha>` first
 - `git push --no-verify` skips the hook; it's never used in the normal workflow
 
 ## Troubleshooting
