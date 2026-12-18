@@ -676,6 +676,8 @@ bfs-claude-agent/
   hooks/
     agent-memory-sync        (copied into the image)
     agent-memory-guard       (copied into the image)
+  githooks/
+    pre-push                 (Git hook of the clone, see "Development")
   broker/                    (copied into the service images; the clients into the agent image)
     access.py                (windows, notifications and commands of the host, shared by the broker and the gateway)
     claude_broker.py         (service of the secret broker, /usr/local/bin/claude-broker)
@@ -693,6 +695,7 @@ bfs-claude-agent/
   .pre-commit-config.yaml
   scripts/
     check_image.py           (check of a rebuilt agent image, see "Image check")
+    pre_push.py              (checks of the pre-push hook, see "Development")
   tests/                     (tests of broker/ and scripts/)
   profiles/
     dev/
@@ -721,11 +724,28 @@ The Python code of the image (`broker/`), the check of the image (`scripts/`) an
 ```bash
 python3 -m venv --upgrade-deps .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pre-commit install      # runs every check before each commit (.pre-commit-config.yaml)
+git config core.hooksPath githooks   # once per clone: runs the checks before each push (see below)
 .venv/bin/pre-commit run --all-files
 ```
 
+In the container of the agent, the virtual environment is `~/.cache/agent-venvs/claude-agent` instead of `.venv`: the `.venv` of the host doesn't run in the container, nor the agent's on the host.
+
 The versions in `requirements-dev.txt` and in `.pre-commit-config.yaml` are kept in line.
+
+### Pre-push hook
+
+The Git hook `githooks/pre-push` (enabled by `core.hooksPath` above) runs `scripts/pre_push.py` before each push, from the host and from the container, since both share the `.git` folder of the clone. `core.hooksPath` is relative, so it also applies to every worktree of the clone. For each pushed ref, the commits that the remote doesn't have yet are checked:
+
+- **pre-commit**: the hooks of `.pre-commit-config.yaml`, on the files changed by these commits. pre-commit is taken from the first virtual environment that runs on the current side: `.venv` of the worktree, `.venv` of the main clone, `~/.cache/agent-venvs/claude-agent`, then the `PATH`
+- **Betterleaks**: a scan for secrets of these commits, with the findings redacted (`--redact`), since the repository is public. Betterleaks is part of the agent image; on the host, it's taken from the `PATH`
+
+A failing check, or a secret found, refuses the push. A tool that can't be found or run doesn't refuse it: its check is skipped, and a framed `WARNING` says which check was skipped and how to install the tool; the last line of the hook lists the skipped checks again.
+
+Limits:
+
+- pre-commit checks the files of the working tree, as its own hooks do: a push of a commit that isn't checked out (e.g. `git push origin other-branch`) is checked on the files of the current one, with a warning
+- The commits are compared with the remote refs known locally: without a recent `git fetch`, commits that the remote already has are checked again; a push to a URL instead of a remote name checks the whole history of the ref
+- `git push --no-verify` skips the hook; it's never used in the normal workflow
 
 ## Troubleshooting
 
