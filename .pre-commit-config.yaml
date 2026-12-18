@@ -21,26 +21,26 @@ repos:
         language: python
         # oracledb: the types of the Oracle MCP server (services/oracle/requirements.txt).
         additional_dependencies: [mypy==2.4.0, oracledb==26.2.0]
-        files: ^((broker|tests)/.*\.py|pyproject\.toml)$
+        files: ^((broker|scripts|tests)/.*\.py|pyproject\.toml)$
         pass_filenames: false
       - id: pyright
         name: pyright (same checks as Pylance in VS Code)
         entry: pyright
         language: python
         additional_dependencies: [pyright==1.1.414, oracledb==26.2.0]
-        files: ^((broker|tests)/.*\.py|pyproject\.toml)$
+        files: ^((broker|scripts|tests)/.*\.py|pyproject\.toml)$
         pass_filenames: false
       - id: bandit
         name: bandit
-        entry: bandit -q -c pyproject.toml -r broker
+        entry: bandit -q -c pyproject.toml -r broker scripts
         language: python
         additional_dependencies: [bandit==1.9.4]
-        files: ^(broker/.*\.py|pyproject\.toml)$
+        files: ^((broker|scripts)/.*\.py|pyproject\.toml)$
         pass_filenames: false
       - id: pytest
         name: pytest
         entry: pytest -q
         language: python
         additional_dependencies: [pytest==9.1.1, pytest-cov==7.1.0, coverage==7.16.2]
-        files: ^((broker|tests)/.*\.py|pyproject\.toml)$
+        files: ^((broker|scripts|tests)/.*\.py|pyproject\.toml)$
         pass_filenames: false

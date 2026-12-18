@@ -32,7 +32,7 @@ git clone <url-of-this-repository> ~/.agents/bfs-claude-agent
 ```bash
 (source ~/.agents/bfs-claude-agent/launch.sh && claude_agent_build && claude_services_build)
 ```
-`claude_agent_build` builds the image of the agent, `claude_services_build` the images of the service containers (secret broker, MCP gateway, MCP servers, see "Service images"). Both first pull the base images of their Dockerfile with `docker pull`, then build: from the corporate network, the Docker engine reaches Docker Hub, but BuildKit, which runs the build, doesn't; it then finds the base images locally, by their digest. A plain `docker build` fails on a base image that isn't in the local cache yet. The agent image is needed again after a change to the `Dockerfile`, to `entrypoint.sh`, to `notifications/agent-notify`, to the scripts under `hooks/`, to `broker/git_credential_broker.py`, `broker/mcp_call.py` or `broker/gh`, under `tools/`, or to the certificates under `certs/`; the service images after a change under `services/` or `broker/`, to `notifications/agent-notify`, or to the certificates.
+`claude_agent_build` builds the image of the agent, `claude_services_build` the images of the service containers (secret broker, MCP gateway, MCP servers, see "Service images"). Both first pull the base images of their Dockerfile with `docker pull`, then build: from the corporate network, the Docker engine reaches Docker Hub, but BuildKit, which runs the build, doesn't; it then finds the base images locally, by their digest. A plain `docker build` fails on a base image that isn't in the local cache yet. The agent image is needed again after a change to the `Dockerfile`, to `entrypoint.sh`, to `notifications/agent-notify`, to the scripts under `hooks/`, to `broker/git_credential_broker.py`, `broker/mcp_call.py` or `broker/gh`, under `tools/`, or to the certificates under `certs/`; the service images after a change under `services/` or `broker/`, to `notifications/agent-notify`, or to the certificates. Once the agent is restarted on a rebuilt image, the image is checked with `scripts/check_image.py` (see "Image check").
 
 ### 3. Create the personal folders
 
@@ -473,6 +473,22 @@ How the images are built:
 - **Small build context**: `.dockerignore` is an allow list of the files that the two Dockerfiles copy; the `.git` folder, `.env`, the profiles and the tests never reach the build.
 - **Build checks**: `services/Dockerfile` starts with `# check=error=true`, so that a warning of the Docker build checks fails the build.
 
+## Image check
+
+`scripts/check_image.py` checks that a rebuilt agent image works, and that it was built from the clone. It runs in the container of the agent, as its user, once the agent has been restarted on the new image:
+
+```bash
+python3 scripts/check_image.py --services   # from the clone the image was built from, e.g. /workspace/claude-agent/branch
+```
+
+- **Versions**: each pinned tool reports the version of the `Dockerfile` (`ARG` and `FROM` lines) and of the locks of `tools/`; the store of the .NET tools holds only that version
+- **Tools**: each tool does its job on small sample files in a temporary folder (a listing of a runtime assembly with `ilspycmd`, a chart rendered with `helm`, a diagram with `mmdc`, a fake token found by `betterleaks`, and so on), so that a tool that only runs as root, or that misses a file, fails
+- **Environment**: not root, commands of the image on the `PATH`, variables (`PUPPETEER_CACHE_DIR`, `NODE_EXTRA_CA_CERTS`, CA bundle), certificates of `certs/` in the CA bundle, HTTPS from Python and Node.js (`--offline` skips it)
+- **Content**: the files that the `Dockerfile` copies into the image and the packages of the npm and Python tools, dependencies included, are the ones of the clone (an npm package for another platform may be absent). A difference means that the agent image wasn't rebuilt, or was built from another branch; the clone to compare with is given with `--repo <clone>`
+- **Services** (`--services`): each MCP server lists its tools through the gateway, and answers one read-only call when its group is open (`claude_secret allow <group>`); a closed group is skipped. The result of the call isn't printed, only whether it succeeded, and the first line of an error. A `401` points to the token of the server, not to the image
+
+One line per check (OK, FAIL or SKIP), then a summary; the exit code is 1 when a check fails. The service images have no check of their own: the `--services` part covers them through their MCP servers. Not checked: the patch version of the .NET SDK (its tag is pinned by a digest, which isn't visible in the container), and the versions of git, Claude Code and the apt packages, which aren't pinned: these tools are only checked by their use.
+
 ## Dependencies
 
 Every input of the two images has an exact version, except the apt packages: the Ubuntu archive and the Git PPA keep the latest version of a package only, so a pinned version (`package=version`) would break the build at the next security update. They come from signed repositories, maintained by the distribution (Git: the Ubuntu Git Maintainers, key checked against its fingerprint), and each build takes their latest version, security fixes included. Two builds at different dates can therefore differ in these packages only:
@@ -535,7 +551,7 @@ npm update --package-lock-only --ignore-scripts --registry=https://registry.npmj
 npm audit --package-lock-only --registry=https://registry.npmjs.org/
 ```
 
-`--uploaded-prior-to=P14D` and `--before` apply the cooldown to every package of the lock, transitive ones included. Then the images are rebuilt and tested (see "MCP gateway", Setup). An update of `mcp-atlassian` or `mcp-devops-onpremise` also checks the names of their tools: the policies of the gateway (`broker/claude_gateway.py`) and the `deny` and `ask` rules of `profiles/dev/settings.json` refer to them, and a renamed tool would escape them.
+`--uploaded-prior-to=P14D` and `--before` apply the cooldown to every package of the lock, transitive ones included. Then the images are rebuilt and started (see "MCP gateway", Setup), and checked (see "Image check"). An update of `mcp-atlassian` or `mcp-devops-onpremise` also checks the names of their tools: the policies of the gateway (`broker/claude_gateway.py`) and the `deny` and `ask` rules of `profiles/dev/settings.json` refer to them, and a renamed tool would escape them.
 
 **Monthly rebuild.** The Ubuntu packages and Git get their security updates only when their layers are built again. Once a month, and when an advisory concerns one of them, both images are rebuilt without cache (a new digest of a base image comes through Dependabot, and is pulled by the next build):
 
@@ -675,7 +691,9 @@ bfs-claude-agent/
   pyproject.toml             (checks of the Python code, see "Development")
   requirements-dev.txt
   .pre-commit-config.yaml
-  tests/                     (tests of broker/)
+  scripts/
+    check_image.py           (check of a rebuilt agent image, see "Image check")
+  tests/                     (tests of broker/ and scripts/)
   profiles/
     dev/
       CLAUDE.md
@@ -698,7 +716,7 @@ Nothing personal or secret lives inside this repository:
 
 ## Development
 
-The Python code of the image (`broker/`) and its tests (`tests/`) follow the same checks as the Python scripts of the SAS toolkit, set in `pyproject.toml`: black, ruff with every rule (each exception justified), mypy and pyright in strict mode, bandit, and the tests (unittest style, run with pytest) with a coverage of at least 90 %. The code uses the Python of the image (3.12) and the standard library only; the tools are only installed in a virtual environment of the clone, never in the image:
+The Python code of the image (`broker/`), the check of the image (`scripts/`) and their tests (`tests/`) follow the same checks as the Python scripts of the SAS toolkit, set in `pyproject.toml`: black, ruff with every rule (each exception justified), mypy and pyright in strict mode, bandit, and the tests (unittest style, run with pytest) with a coverage of at least 90 %. The code uses the Python of the image (3.12) and the standard library only; the tools are only installed in a virtual environment of the clone, never in the image:
 
 ```bash
 python3 -m venv --upgrade-deps .venv
