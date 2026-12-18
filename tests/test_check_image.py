@@ -19,6 +19,7 @@ from check_image import (
     check_copied_files,
     check_dotnet_store,
     check_https,
+    check_npm_tools,
     check_python_tools,
     check_services,
     check_tool,
@@ -28,6 +29,8 @@ from check_image import (
     classify_error,
     expected_versions,
     fake_token,
+    installed_npm_packages,
+    locked_npm_packages,
     locked_packages,
     main,
     run_command,
@@ -48,7 +51,10 @@ LOCK = """{
   "packages": {
     "": {"dependencies": {"json5": "2.2.3"}},
     "node_modules/json5": {"version": "2.2.3"},
-    "node_modules/other": {"version": "1.0.0"}
+    "node_modules/other": {"version": "1.0.0"},
+    "node_modules/@scope/nested/node_modules/other": {"version": "2.0.0"},
+    "node_modules/other-win32": {"version": "1.0.0", "optional": true},
+    "node_modules/linked": {"link": true}
   }
 }
 """
@@ -75,6 +81,11 @@ def make_package(venv: Path, name: str, version: str) -> None:
     folder = venv / "lib/python3.12/site-packages" / f"{name}-{version}.dist-info"
     folder.mkdir(parents=True)
     (folder / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+
+
+def make_npm_package(prefix: Path, folder: str, version: str) -> None:
+    (prefix / folder).mkdir(parents=True)
+    (prefix / folder / "package.json").write_text(f'{{"version": "{version}"}}', encoding="utf-8")
 
 
 class FakeRunner:
@@ -323,6 +334,45 @@ class ContentTest(TempTest):
         self.assertIn("+extra-package==1.0", result.detail)
         (result,) = check_python_tools(repo, self.root / "empty")
         self.assertIn("-pyyaml==6.0.3, -yq==4.4.5", result.detail)
+
+    def test_locked_npm_packages(self) -> None:
+        repo = make_repo(self.root)
+        self.assertEqual(
+            locked_npm_packages(repo / "tools/npm/package-lock.json"),
+            {
+                "node_modules/json5": ("2.2.3", False),
+                "node_modules/other": ("1.0.0", False),
+                "node_modules/@scope/nested/node_modules/other": ("2.0.0", False),
+                "node_modules/other-win32": ("1.0.0", True),
+            },
+        )
+
+    def test_installed_npm_packages(self) -> None:
+        prefix = self.root / "prefix"
+        make_npm_package(prefix, "node_modules/json5", "2.2.3")
+        make_npm_package(prefix, "node_modules/@scope/nested/node_modules/other", "2.0.0")
+        make_npm_package(prefix, "node_modules/json5/lib", "0.0.0")
+        make_npm_package(prefix, "node_modules/.bin", "0.0.0")
+        self.assertEqual(
+            installed_npm_packages(prefix),
+            {"node_modules/json5": "2.2.3", "node_modules/@scope/nested/node_modules/other": "2.0.0"},
+        )
+
+    def test_check_npm_tools(self) -> None:
+        repo, prefix = make_repo(self.root), self.root / "prefix"
+        make_npm_package(prefix, "node_modules/json5", "2.2.3")
+        make_npm_package(prefix, "node_modules/other", "1.0.0")
+        make_npm_package(prefix, "node_modules/@scope/nested/node_modules/other", "2.0.0")
+        self.assertEqual(check_npm_tools(repo, prefix), Result("OK", "packages npm", "3 packages as in the lock"))
+        (prefix / "node_modules/json5/package.json").write_text('{"version": "2.2.4"}', encoding="utf-8")
+        make_npm_package(prefix, "node_modules/extra", "1.0.0")
+        result = check_npm_tools(repo, prefix)
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("+extra@1.0.0", result.detail)
+        self.assertIn("~json5@2.2.3->2.2.4", result.detail)
+        result = check_npm_tools(repo, self.root / "empty")
+        self.assertIn("-@scope/nested/node_modules/other@2.0.0, -json5@2.2.3, -other@1.0.0", result.detail)
+        self.assertNotIn("other-win32", result.detail)
 
 
 class ServicesTest(unittest.TestCase):

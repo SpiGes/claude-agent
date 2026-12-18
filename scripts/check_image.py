@@ -7,8 +7,8 @@ Run in the container of the agent, as its user, from a clone of the repository:
 - versions: each pinned tool reports the version of the Dockerfile and of the locks of the clone
 - tools: each tool does its job on small sample files, in a temporary folder
 - environment: user, commands of the image, variables, certificates, HTTPS (not with --offline)
-- content: the files that the Dockerfile copies into the image, and the packages of the Python tools, are the ones
-  of the clone (an image built from another branch, or not rebuilt, differs)
+- content: the files that the Dockerfile copies into the image, and the packages of the npm and Python tools, are the
+  ones of the clone (an image built from another branch, or not rebuilt, differs)
 - services (--services): each MCP server lists its tools through the gateway, and answers one read-only call when its
   group is open (a closed group is skipped)
 
@@ -73,6 +73,13 @@ REBUILD_HINT: Final = " (agent image not rebuilt, or built from another branch)"
 
 # Python tools of the agent image: one virtual environment per folder of tools/python.
 PYTHON_TOOLS_ROOT: Final = Path("/opt")
+
+# npm tools of the agent image, installed with npm ci from tools/npm/package-lock.json.
+NPM_TOOLS_PREFIX: Final = Path("/opt/agent-tools")
+
+# Folder of an installed npm package, as written in the keys of package-lock.json: node_modules/<name> or
+# node_modules/@<scope>/<name>, nested under the node_modules folder of another package.
+NPM_PACKAGE_FOLDER: Final = re.compile(r"node_modules/(@[^/]+/)?[^/@.][^/]*(/node_modules/(@[^/]+/)?[^/@.][^/]*)*")
 
 COMMANDS: Final = ("agent-notify", "agent-memory-sync", "agent-memory-guard", "mcp-call", "git-credential-broker")
 CERTIFICATES: Final = ("bit-proxy-ca.crt", "nexus-ca.crt", "swissgov-root.crt")
@@ -508,6 +515,51 @@ def check_python_tools(repo: Path, root: Path) -> Iterator[Result]:
         yield Result("FAIL", name, "differ from the lock: " + ", ".join(changes)[:DETAIL_LENGTH] + REBUILD_HINT)
 
 
+def locked_npm_packages(lock: Path) -> dict[str, tuple[str, bool]]:
+    """Return the packages of an npm lock: folder -> (version, may be absent).
+
+    A package for another platform (optional) or for development only (omitted by npm ci --omit=dev) may be absent.
+    """
+    entries = cast("dict[str, dict[str, object]]", json.loads(lock.read_text(encoding="utf-8"))["packages"])
+    return {
+        folder: (str(entry.get("version")), any(entry.get(flag) for flag in ("optional", "dev", "devOptional")))
+        for folder, entry in entries.items()
+        if folder and not entry.get("link")
+    }
+
+
+def installed_npm_packages(prefix: Path) -> dict[str, str]:
+    """Return the npm packages installed under a prefix: folder -> version, from the package.json of each package."""
+    packages: dict[str, str] = {}
+    for manifest in prefix.glob("node_modules/**/package.json"):
+        folder = manifest.parent.relative_to(prefix).as_posix()
+        if NPM_PACKAGE_FOLDER.fullmatch(folder):
+            packages[folder] = str(json.loads(manifest.read_text(encoding="utf-8")).get("version"))
+    return packages
+
+
+def check_npm_tools(repo: Path, prefix: Path) -> Result:
+    """Check that the npm tools hold exactly the packages of their lock; an absent optional package is allowed."""
+    locked, installed = locked_npm_packages(repo / "tools/npm/package-lock.json"), installed_npm_packages(prefix)
+    changes: list[str] = []
+    for folder, (version, may_be_absent) in sorted(locked.items()):
+        name = folder.removeprefix("node_modules/")
+        if folder not in installed:
+            if not may_be_absent:
+                changes.append(f"-{name}@{version}")
+        elif installed[folder] != version:
+            changes.append(f"~{name}@{version}->{installed[folder]}")
+    changes += [
+        f"+{folder.removeprefix('node_modules/')}@{installed[folder]}"
+        for folder in sorted(installed.keys() - locked.keys())
+    ]
+    if changes:
+        return Result(
+            "FAIL", "packages npm", "differ from the lock: " + ", ".join(changes)[:DETAIL_LENGTH] + REBUILD_HINT
+        )
+    return Result("OK", "packages npm", f"{len(installed)} packages as in the lock")
+
+
 # --- Services ------------------------------------------------------------------------------------------------------
 
 
@@ -592,6 +644,7 @@ def run_checks(arguments: argparse.Namespace, workdir: Path, runner: Runner) -> 
     else:
         yield from check_https(fetch_status, runner, workdir)
     yield check_copied_files(repo, COPIED_FILES)
+    yield check_npm_tools(repo, NPM_TOOLS_PREFIX)
     yield from check_python_tools(repo, PYTHON_TOOLS_ROOT)
     if arguments.services:
         yield from check_services(os.environ.get("MCP_GATEWAY_URL", GATEWAY), list_tools, call_tool)
