@@ -4,13 +4,16 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pre_push import (
     LEAKS_EXIT_CODE,
     RefUpdate,
     check_update,
+    command_environment,
     find_betterleaks,
     find_pre_commit,
+    git,
     main,
     new_commits,
     parse_updates,
@@ -25,6 +28,7 @@ def run_git(repository: Path, *arguments: str) -> str:
     completed = subprocess.run(
         ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *arguments],
         cwd=repository,
+        env=command_environment(),  # without the GIT_DIR... of git, when the tests run in the pre-push hook
         capture_output=True,
         text=True,
         check=True,
@@ -82,6 +86,27 @@ class ParseUpdatesTests(unittest.TestCase):
     def test_a_zero_local_sha_is_a_deletion(self) -> None:
         self.assertTrue(RefUpdate("(delete)", ZERO, "refs/heads/a", "abc").is_deletion)
         self.assertFalse(RefUpdate("refs/heads/a", "abc", "refs/heads/a", ZERO).is_deletion)
+
+
+class CommandEnvironmentTests(RepositoryTestCase):
+    def test_removes_the_git_variables_of_the_hook_and_keeps_the_others(self) -> None:
+        environ = {
+            "GIT_DIR": "/elsewhere/.git",
+            "GIT_INDEX_FILE": "/elsewhere/.git/index",
+            "GIT_ASKPASS": "askpass",
+            "GIT_CONFIG_KEY_0": "core.x",
+            "PATH": "/bin",
+        }
+        self.assertEqual(
+            command_environment(environ),
+            {"GIT_ASKPASS": "askpass", "GIT_CONFIG_KEY_0": "core.x", "PATH": "/bin"},
+        )
+
+    def test_git_works_on_the_given_repository_even_with_the_git_dir_of_a_hook(self) -> None:
+        other = Path(self.temp.name) / "other"
+        run_git(Path(self.temp.name), "init", "-q", str(other))
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
+            self.assertEqual(git(self.clone, "rev-parse", "HEAD"), self.root_commit)
 
 
 class NewCommitsTests(RepositoryTestCase):

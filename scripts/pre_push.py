@@ -39,6 +39,36 @@ BETTERLEAKS_HINT: Final = (
 )
 
 
+# Variables of git kept for the commands of the hook: the other GIT_* variables, which git sets while it runs a hook
+# (e.g. GIT_DIR), would make the git commands of the checks, such as those of the tests in temporary repositories,
+# work on this repository instead. Same list as pre-commit (pre_commit.git.no_git_env).
+KEPT_GIT_VARIABLES: Final = frozenset(
+    {
+        "GIT_EXEC_PATH",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GIT_SSL_CAINFO",
+        "GIT_SSL_NO_VERIFY",
+        "GIT_CONFIG_COUNT",
+        "GIT_HTTP_PROXY_AUTHMETHOD",
+        "GIT_ALLOW_PROTOCOL",
+        "GIT_ASKPASS",
+    }
+)
+
+
+def command_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return the environment of the commands run by the hook, without the GIT_* variables set by git for the hook."""
+    environ = os.environ if environ is None else environ
+    return {
+        name: value
+        for name, value in environ.items()
+        if not name.startswith("GIT_")
+        or name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+        or name in KEPT_GIT_VARIABLES
+    }
+
+
 @dataclass(frozen=True)
 class RefUpdate:
     """One line of the standard input of a pre-push hook."""
@@ -70,6 +100,7 @@ def git(repository: Path, *arguments: str) -> str:
     completed = subprocess.run(  # noqa: S603  # nosec B603 B607
         ["git", *arguments],  # noqa: S607
         cwd=repository,
+        env=command_environment(),
         capture_output=True,
         text=True,
         check=True,
@@ -92,6 +123,7 @@ def runs(tool: Path) -> bool:
     try:
         subprocess.run(  # noqa: S603  # nosec B603  # a candidate path of find_pre_commit, no shell
             [str(tool), "--version"],
+            env=command_environment(),
             capture_output=True,
             check=True,
             timeout=VERSION_TIMEOUT_SECONDS,
@@ -131,6 +163,7 @@ def run_pre_commit(tool: Path, repository: Path, commits: Sequence[str]) -> bool
     completed = subprocess.run(  # noqa: S603  # nosec B603  # pre-commit found by find_pre_commit, no shell
         [str(tool), "run", "--hook-stage", "pre-push", "--show-diff-on-failure", *scope],
         cwd=repository,
+        env=command_environment(),
         check=False,
     )
     return completed.returncode == 0
@@ -150,6 +183,7 @@ def scan_secrets(tool: Path, repository: Path, update: RefUpdate, remote: str, o
             str(repository),
         ],
         cwd=repository,
+        env=command_environment(),
         check=False,
     )
     if completed.returncode == LEAKS_EXIT_CODE:
