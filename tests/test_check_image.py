@@ -46,6 +46,7 @@ DOCKERFILE = """ARG GH_VERSION=2.106.0
 ARG HELM_VERSION=v3.22.1
 FROM node:24.23.0-bookworm-slim@sha256:abc AS node-source
 FROM ghcr.io/betterleaks/betterleaks:v1.10.1@sha256:def AS betterleaks-source
+FROM hadolint/hadolint:v2.16.1@sha256:456 AS hadolint-source
 FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:123
 """
 
@@ -143,6 +144,7 @@ class VersionsTest(TempTest):
                 "HELM_VERSION": "v3.22.1",
                 "NODE_VERSION": "24.23.0",
                 "BETTERLEAKS_VERSION": "1.10.1",
+                "HADOLINT_VERSION": "2.16.1",
                 "DOTNET_SDK_VERSION": "10.0",
                 "json5": "2.2.3",
                 "yq": "4.4.5",
@@ -211,6 +213,7 @@ class ToolsTest(TempTest):
         self.assertIn("/x/System.Collections.dll", by_name["ilspycmd"].command)
         self.assertIn("ghp_token", str(by_name["betterleaks"].files["leak.txt"]))
         self.assertEqual(by_name["betterleaks"].exit_code, 1)
+        self.assertEqual(by_name["hadolint"].exit_code, 1)
         self.assertIn("System.Collections.dll", tool_checks("", "t")[0].command)
 
     def test_check_tool(self) -> None:
