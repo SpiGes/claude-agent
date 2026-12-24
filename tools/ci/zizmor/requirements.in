@@ -1,0 +1,2 @@
+# Security linter of the GitHub Actions workflows (zizmor), run by the CI workflow only (.github/workflows/ci.yml).
+zizmor==1.33.1

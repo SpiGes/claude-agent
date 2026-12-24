@@ -1,0 +1,4 @@
+# Security linter of the Python code (bandit), run by the CI workflow with a SARIF report for the Code scanning of
+# GitHub (.github/workflows/ci.yml). Same version as requirements-dev.txt and .pre-commit-config.yaml, updated by hand
+# together with them: Dependabot doesn't cover this folder.
+bandit[sarif]==1.9.4

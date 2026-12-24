@@ -495,8 +495,8 @@ Every input of the two images has an exact version, except the apt packages: the
 
 | Input | Pinned by | Updated by |
 |---|---|---|
-| Base images: `dotnet/sdk` and `node` (`Dockerfile`), `ubuntu` (`services/Dockerfile`); official image of Betterleaks, whose binary is copied into the agent image (`Dockerfile`) | Tag and digest (`image:tag@sha256:...`) | Dependabot |
-| Python packages: services (`services/<target>/`), `yq` and `semgrep` of the agent (`tools/python/<tool>/`) | Lock with the version and hashes of every package, transitive ones included (`requirements.txt`, generated with `pip-compile` from `requirements.in`, which names the direct packages only); installed from wheels only, nothing outside the lock | Dependabot, or by hand (below) |
+| Base images: `dotnet/sdk` and `node` (`Dockerfile`), `ubuntu` (`services/Dockerfile`); official images of Betterleaks and hadolint, whose binaries are copied into the agent image (`Dockerfile`) and used by the CI workflow | Tag and digest (`image:tag@sha256:...`) | Dependabot |
+| Python packages: services (`services/<target>/`), `yq` and `semgrep` of the agent (`tools/python/<tool>/`), `checkov` and `zizmor` of the CI workflow (`tools/ci/<tool>/`) | Lock with the version and hashes of every package, transitive ones included (`requirements.txt`, generated with `pip-compile` from `requirements.in`, which names the direct packages only); installed from wheels only, nothing outside the lock | Dependabot, or by hand (below) |
 | npm tools of the agent: `@ast-grep/cli`, `@mermaid-js/mermaid-cli`, `json5` (`tools/npm/`) | `package-lock.json`, with the integrity hash of every package; installed with `npm ci`. Exception: the browser that the install script of Puppeteer downloads (`chrome-headless-shell`, for `mmdc`) has no hash check; its version is set by the version of Puppeteer in the lock | Dependabot, or by hand (below) |
 | Binaries downloaded with `curl`: Helm, Dart Sass, Oracle Instant Client, `gh` (`.deb` of the GitHub release) | Version (or URL) and SHA-256 in the `ARG` block at the top of the Dockerfile | By hand |
 | `age` of the broker image: official release binary from GitHub (Go modules can't be downloaded from the corporate network) | Version and SHA-256 of the archive in the `ARG` block at the top of `services/Dockerfile` (`ADD --checksum`) | By hand: Sigsum proof of the release (`.proof` file) and advisories of its Go version checked before the hash is changed |
@@ -504,6 +504,9 @@ Every input of the two images has an exact version, except the apt packages: the
 | .NET tool `dotnet-ef` | Version and SHA-256 of the `.nupkg` in the `ARG` block at the top of the Dockerfile; signatures checked (`dotnet nuget verify --all`) and installed from that file only. Its major follows the one of the SDK | By hand |
 | Ubuntu packages, Git (PPA) | Signed repositories, latest version at the build | Monthly rebuild (below) |
 | Claude Code | Latest version | Updates itself (see Installation details) |
+| Actions of the CI workflow (`.github/workflows/ci.yml`) | Commit SHA, with the version in a comment | Dependabot |
+| Image of actionlint (`.github/workflows/ci.yml`) | Tag and digest | By hand |
+| `bandit` of the CI workflow (`tools/ci/bandit/`) | Lock with hashes, same version as `requirements-dev.txt` | By hand, with the development tools |
 
 **Cooldown.** A new release is adopted once it's at least 14 days old: a compromised release is usually found and withdrawn within days. The release notes are read before a version is chosen.
 
@@ -560,7 +563,7 @@ claude_agent_build --refresh
 claude_services_build --refresh
 ```
 
-**Checks of the Dockerfiles.** Both Dockerfiles start with `# check=error=true`: a warning of the Docker build checks fails the build. The images are scanned for known vulnerabilities on the host before a merge that changes them (e.g. Docker Scout of Docker Desktop: `docker scout cves bfs-claude-agent`).
+**Checks of the Dockerfiles.** Both Dockerfiles start with `# check=error=true`: a warning of the Docker build checks fails the build. hadolint (pre-push hook and CI) and Checkov (CI) check them on each change (see "Continuous integration"). The images are scanned for known vulnerabilities on the host before a merge that changes them (e.g. Docker Scout of Docker Desktop: `docker scout cves bfs-claude-agent`).
 
 ### Secret scanner
 
@@ -661,8 +664,11 @@ bfs-claude-agent/
   launch.sh
   .github/
     dependabot.yml           (version updates of the images, see "Dependencies")
+    workflows/ci.yml         (checks of the pull requests, see "Continuous integration")
+  .hadolint.yaml             (configuration of hadolint, the linter of the Dockerfiles)
   tools/
     python/                  (yq/, semgrep/: locked Python tools of the agent image, see "Dependencies")
+    ci/                      (bandit/, checkov/, zizmor/: locked Python tools of the CI workflow)
     npm/                     (package.json, package-lock.json: npm tools of the agent image)
   services/
     Dockerfile               (images of the service containers, one target each, see "Service images")
@@ -737,6 +743,7 @@ The versions in `requirements-dev.txt` and in `.pre-commit-config.yaml` are kept
 The Git hook `githooks/pre-push` (enabled by `core.hooksPath` above) runs `scripts/pre_push.py` before each push, from the host and from the container, since both share the `.git` folder of the clone. `core.hooksPath` is relative, so it also applies to every worktree of the clone. For each pushed ref, the commits that the remote doesn't have yet are checked:
 
 - **pre-commit**: the hooks of `.pre-commit-config.yaml`, on the files changed by these commits. pre-commit is taken from the first virtual environment that runs on the current side: `.venv` of the worktree, `.venv` of the main clone, `~/.cache/agent-venvs/claude-agent`, then the `PATH`
+- **hadolint**: the lint of the Dockerfiles of the repository (`Dockerfile`, `services/Dockerfile`), with the configuration `.hadolint.yaml`. hadolint is part of the agent image; on the host, it's taken from the `PATH`
 - **Betterleaks**: a scan for secrets of these commits, with the findings redacted (`--redact`), since the repository is public. Betterleaks is part of the agent image; on the host, it's taken from the `PATH`
 
 A failing check, or a secret found, refuses the push. A tool that can't be found or run is reported by a framed `WARNING` that says how to install it:
@@ -746,13 +753,41 @@ A failing check, or a secret found, refuses the push. A tool that can't be found
 
 Limits:
 
-- pre-commit checks the files of the working tree, as its own hooks do: a push of a commit that isn't checked out (e.g. `git push origin other-branch`) is checked on the files of the current one, with a warning
+- pre-commit and hadolint check the files of the working tree, as the hooks of pre-commit do: a push of a commit that isn't checked out (e.g. `git push origin other-branch`) is checked on the files of the current one, with a warning
 - pre-commit hooks that fix files (e.g. black) rewrite them in the working tree when they fail: the push is refused, and the changes are shown and left to commit
 - The commits are compared with the remote refs known locally: without a recent `git fetch`, commits that the remote already has are checked again; a push to a URL instead of a remote name checks the whole history of the ref
 - A commit that a remote ref known locally already holds isn't checked again, even when it reached the remote without the hook (e.g. a push from a clone without the hook): such commits are checked by hand, e.g. `betterleaks git --redact --log-opts="origin/master..HEAD" .`
 - git looks for the hook in the `githooks/` folder of the checked-out branch: a branch created before the hook was added has none, and a push from its worktree runs no check, without a warning, until the branch is rebased on `master`
 - The clone is a partial clone (`blob:none`): Betterleaks doesn't download a file content that isn't local yet (`unable to read <sha>`), and fails; the push is refused, and the hook says to download it with `git show <sha>` first
 - `git push --no-verify` skips the hook; it's never used in the normal workflow
+
+### Continuous integration
+
+The workflow `.github/workflows/ci.yml` runs on each pull request to `master`, on each push to `master`, once a week (Monday morning), and on demand (Actions tab, "Run workflow"). Its jobs run in parallel, in a few minutes; the images aren't built:
+
+| Job | Checks | Results |
+|---|---|---|
+| Python quality and unit tests | The hooks of `.pre-commit-config.yaml` (black, ruff, mypy, pyright, pytest with the coverage), with the versions of the pre-push hook; bandit runs in the next job | Log, annotations of ruff on the lines, coverage table in the summary of the job |
+| Python security (bandit) | bandit on `broker/` and `scripts/` | Code scanning (tool `bandit`) |
+| Dockerfiles (hadolint, Checkov) | hadolint with `.hadolint.yaml`; Checkov, which also finds a disabled TLS validation (`curl -k`, pip `--trusted-host`, `NODE_TLS_REJECT_UNAUTHORIZED`) | Code scanning (tools `hadolint`, `checkov`) |
+| Workflows (actionlint, zizmor) | Syntax of the workflows and ShellCheck on their `run` steps (actionlint); security of the workflows (zizmor) | Annotations, Code scanning (tool `zizmor`) |
+| Secrets (Betterleaks) | The commits of the pull request or of the push; the whole history on the weekly run | Log (redacted) and summary of the job: rule, file, line, commit |
+| Dependency review | Vulnerable or malicious packages brought by a pull request (`fail-on-severity: low`) | Check of the pull request, and a comment in the pull request when it fails |
+
+The images of hadolint and Betterleaks are read from the `FROM` lines of the `Dockerfile`, so that the CI and the agent image use the same versions. Each job writes a short summary (Actions tab, run, "Summary").
+
+**Where the results are.** A failing job shows in the checks of the pull request. A finding of bandit, hadolint, Checkov or zizmor is an alert of the Code scanning (Security tab, filtered by tool) and an annotation on the line in the "Files changed" tab of the pull request. The logs of the Actions of this public repository are public: the security findings go to the Code scanning, whose list of alerts needs the write access, and the logs only give the counts. A pull request from a fork gets a token that can't write security events: its findings are only in the log.
+
+**False positive.** The repository prevents the direct dismissal of an alert. A finding that doesn't apply is suppressed in the code, with its reason, so that the suppression is reviewed in the pull request: `# nosec <test>` (bandit), `# hadolint ignore=<rule>` above the instruction, or a rule of `.hadolint.yaml` for the whole repository, `# checkov:skip=<check>: <reason>` (Checkov), `# zizmor: ignore[<audit>]` (zizmor). Otherwise, a dismissal request is reviewed in the Security tab.
+
+**Secrets, in three layers.** The pre-push hook scans the commits before they leave the clone: it's the only check that runs before a secret is published, but it can be bypassed. The push protection of GitHub refuses a push that contains a secret with a known pattern of a provider, whatever the client. The job `Secrets` catches what went around the hook, with the generic rules of Betterleaks. Its findings aren't uploaded to the Code scanning, so that no copy of them is kept in the alerts. A secret pushed to this public repository counts as leaked: it's revoked and rotated, removing it from the history isn't enough.
+
+**Settings of the repository**, which aren't versioned here (Settings, Advanced Security, and Rules):
+
+- Dependency graph, Dependabot alerts, malware alerts, Dependabot security updates
+- Code scanning: CodeQL default setup (Python and GitHub Actions, query suite Extended), Copilot Autofix, prevention of the direct dismissal of the alerts. The default setup is enough for Python and the Actions, which need no build: an advanced setup (own workflow and configuration) is only adopted for a concrete need, e.g. own CodeQL queries
+- Secret scanning and push protection
+- Ruleset `default` on `master`: no deletion, no force push, linear history, pull request with 1 approval and resolved threads, squash merge only, code scanning results of CodeQL (alerts: errors and warnings; security alerts: medium or higher), and the jobs of the workflow as required status checks
 
 ## Troubleshooting
 

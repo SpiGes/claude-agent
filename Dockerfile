@@ -26,10 +26,21 @@ FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164
 # it like the other base images (README, "Secret scanner").
 FROM ghcr.io/betterleaks/betterleaks:v1.10.1@sha256:f345c1ac502abc51ec334c3d815ad18a79fb1509555fc4496b2cb88e760681b3 AS betterleaks-source
 
+# hadolint: linter of the Dockerfiles, copied later from its official image (a static Haskell binary), so that Dependabot
+# updates it like the other base images; used by the pre-push hook and by the CI workflow (README, "Development").
+FROM hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d AS hadolint-source
+
 # Base image: .NET SDK, needed to build/test the backend (ASP.NET Core, PostgreSQL, Oracle).
 # The Ubuntu release (noble = 24.04) is pinned in the tag, so that it only changes on purpose
 # (the git PPA below also targets noble); the digest pins the exact build, updated by Dependabot.
 FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
+
+# The image doesn't set a USER: launch.sh runs the container with the account of the person (--user $(id -u):$(id -g)).
+# checkov:skip=CKV_DOCKER_3: the container runs with the account of the person (launch.sh, --user)
+# checkov:skip=CKV_DOCKER_2: interactive container, no orchestrator acts on a health status
+
+# A failing command in a pipe fails the RUN instruction (e.g. a failed download piped into gpg).
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -132,7 +143,7 @@ RUN update-ca-certificates
 # the host (e.g. in VSCode), since the container paths don't exist there. The PPA signing key is
 # checked against its fingerprint; the build fails if the installed git is older than 2.48.
 ARG GIT_PPA_FINGERPRINT
-RUN mkdir -p -m 755 /etc/apt/keyrings \
+RUN install -d -m 0755 /etc/apt/keyrings \
     && curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x${GIT_PPA_FINGERPRINT}" \
         | gpg --dearmor -o /etc/apt/keyrings/git-core-ppa.gpg \
     && gpg --show-keys --with-colons /etc/apt/keyrings/git-core-ppa.gpg \
@@ -244,10 +255,15 @@ ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/bit-proxy-ca.crt
 # scanner").
 COPY --from=betterleaks-source --chmod=0755 /usr/bin/betterleaks /usr/local/bin/betterleaks
 
+# Linter of the Dockerfiles, from the official image (stage hadolint-source above).
+COPY --from=hadolint-source --chmod=0755 /bin/hadolint /usr/local/bin/hadolint
+
 # Claude Code CLI itself — the agent running in this container. Installed in its own npm prefix, the only
 # folder of the image made writable for the container user (--user $(id -u):$(id -g)), so that it can update
 # itself at run time (entrypoint.sh, and its own automatic update) while /usr/local stays owned by root. Its
-# bin folder comes last in the PATH, so that a file written there can't shadow a system command.
+# bin folder comes last in the PATH, so that a file written there can't shadow a system command. Its version isn't
+# pinned: Claude Code updates itself anyway.
+# hadolint ignore=DL3016
 RUN npm install -g --prefix /opt/claude-code @anthropic-ai/claude-code \
     && chmod -R a+rwX /opt/claude-code
 ENV PATH=$PATH:/opt/claude-code/bin
@@ -272,7 +288,7 @@ RUN npm ci --prefix /opt/agent-tools --omit=dev --no-audit --no-fund \
 # Smoke test of the tools above, as an unprivileged user (the container runs with the account of the person).
 RUN setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp SEMGREP_ENABLE_VERSION_CHECK=0 sh -ec ' \
         yq --version; xq --version; tomlq --version; semgrep --version; \
-        ast-grep --version; sg --version; mmdc --version; json5 --version; betterleaks version' >/dev/null
+        ast-grep --version; sg --version; mmdc --version; json5 --version; betterleaks version; hadolint --version' >/dev/null
 # Global npm prefix at run time, after the installs above: `npm install -g` and `npm update -g`, used by
 # the self-update of Claude Code, write into /opt/claude-code instead of /usr/local.
 ENV NPM_CONFIG_PREFIX=/opt/claude-code

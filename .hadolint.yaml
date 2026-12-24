@@ -1,0 +1,15 @@
+# Configuration of hadolint, the linter of the Dockerfiles (README, "Development"), read by the pre-push hook
+# (scripts/pre_push.py) and by the CI workflow (.github/workflows/ci.yml). A finding of level warning or higher fails
+# the check; an exception for one instruction is written above it (`# hadolint ignore=<rule>` with its reason).
+failure-threshold: warning
+
+ignored:
+  # Pin versions in apt-get install: the Ubuntu archive and the Git PPA keep the latest version of a package only,
+  # so a pinned version would break the build at the next security update. The apt packages come from signed
+  # repositories, and each build takes their latest version (README, "Dependencies").
+  - DL3008
+  # Multiple consecutive RUN instructions: each step keeps its own RUN, with its comment, for readability.
+  - DL3059
+  # Non-numeric USER: `service` is the user of the service images for a container started without --user; launch.sh
+  # runs the containers with the numeric ids of the person (--user).
+  - DL3066

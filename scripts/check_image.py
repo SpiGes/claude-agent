@@ -50,6 +50,7 @@ GATEWAY: Final = "http://claude-gateway:8090"
 FROM_PATTERNS: Final[Mapping[str, str]] = {
     "NODE_VERSION": r"^FROM node:([\d.]+)-",
     "BETTERLEAKS_VERSION": r"^FROM ghcr\.io/betterleaks/betterleaks:v([\d.]+)@",
+    "HADOLINT_VERSION": r"^FROM hadolint/hadolint:v([\d.]+)@",
     "DOTNET_SDK_VERSION": r"^FROM mcr\.microsoft\.com/dotnet/sdk:([\d.]+)-",
 }
 
@@ -195,6 +196,7 @@ VERSION_CHECKS: Final = (
     VersionCheck("dotnet SDK", "DOTNET_SDK_VERSION", ("dotnet", "--version"), r"^(\d+\.\d+)\.\d+"),
     VersionCheck("node", "NODE_VERSION", ("node", "--version"), r"^v(\S+)"),
     VersionCheck("betterleaks", "BETTERLEAKS_VERSION", ("betterleaks", "version"), r"^([\d.]+)"),
+    VersionCheck("hadolint", "HADOLINT_VERSION", ("hadolint", "--version"), r"Haskell Dockerfile Linter ([\d.]+)"),
     VersionCheck("yq", "yq", ("yq", "--version"), r"^yq (\S+)"),
     VersionCheck("semgrep", "semgrep", ("semgrep", "--version"), r"^(\d+\.\d+\.\d+)\s*$"),
     VersionCheck("ast-grep", "@ast-grep/cli", ("ast-grep", "--version"), r"^ast-grep (\S+)"),
@@ -340,6 +342,13 @@ def tool_checks(assembly: str, token: str) -> list[ToolCheck]:
             ("betterleaks", "dir", "leak.txt", "--redact", "--no-banner"),
             {"leak.txt": f'token = "{token}"\n'},
             expect=r"leaks found: 1",
+            exit_code=1,
+        ),
+        ToolCheck(
+            "hadolint",
+            ("hadolint", "--no-color", "Dockerfile"),
+            {"Dockerfile": "FROM ubuntu\n"},
+            expect=r"DL3006",
             exit_code=1,
         ),
         ToolCheck("git", ("git", "init", "sample"), expect=r"Initialized empty Git repository"),

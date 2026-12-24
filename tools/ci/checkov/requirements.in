@@ -1,0 +1,2 @@
+# Misconfiguration scanner of the Dockerfiles (checkov), run by the CI workflow only (.github/workflows/ci.yml).
+checkov==3.4.14

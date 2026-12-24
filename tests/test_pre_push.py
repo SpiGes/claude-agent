@@ -11,9 +11,10 @@ from pre_push import (
     RefUpdate,
     check_update,
     command_environment,
-    find_betterleaks,
+    find_on_path,
     find_pre_commit,
     git,
+    lint_dockerfiles,
     main,
     new_commits,
     parse_updates,
@@ -154,14 +155,14 @@ class FindToolsTests(RepositoryTestCase):
         on_path = write_tool(self.bin / "pre-commit")
         self.assertEqual(find_pre_commit(self.clone, self.home, str(self.bin)), on_path)
 
-    def test_finds_betterleaks_on_the_path_when_it_runs(self) -> None:
-        self.assertIsNone(find_betterleaks(str(self.bin)))
+    def test_finds_a_tool_on_the_path_when_it_runs(self) -> None:
+        self.assertIsNone(find_on_path("betterleaks", str(self.bin)))
         broken = self.bin / "betterleaks"
         broken.write_text("#!/nonexistent/interpreter\n", encoding="utf-8")
         broken.chmod(0o755)
-        self.assertIsNone(find_betterleaks(str(self.bin)))
+        self.assertIsNone(find_on_path("betterleaks", str(self.bin)))
         tool = write_tool(self.bin / "betterleaks")
-        self.assertEqual(find_betterleaks(str(self.bin)), tool)
+        self.assertEqual(find_on_path("betterleaks", str(self.bin)), tool)
 
 
 class RunPreCommitTests(RepositoryTestCase):
@@ -179,6 +180,31 @@ class RunPreCommitTests(RepositoryTestCase):
         tool = write_tool(self.bin / "pre-commit", exit_code=1)
         self.assertFalse(run_pre_commit(tool, self.clone, [self.root_commit]))
         self.assertEqual(calls(tool), ["run --hook-stage pre-push --show-diff-on-failure --all-files"])
+
+
+class LintDockerfilesTests(RepositoryTestCase):
+    def test_lints_every_dockerfile_of_the_repository_with_the_configuration(self) -> None:
+        self.commit("Dockerfile")
+        (self.clone / "services").mkdir()
+        self.commit("services/Dockerfile")
+        self.commit("Dockerfile.md")
+        tool = write_tool(self.bin / "hadolint")
+        output = io.StringIO()
+        self.assertTrue(lint_dockerfiles(tool, self.clone, output))
+        self.assertEqual(calls(tool), ["--no-color --config .hadolint.yaml Dockerfile services/Dockerfile"])
+        self.assertEqual(output.getvalue(), "")
+
+    def test_a_finding_refuses_the_push(self) -> None:
+        self.commit("Dockerfile")
+        tool = write_tool(self.bin / "hadolint", exit_code=1)
+        output = io.StringIO()
+        self.assertFalse(lint_dockerfiles(tool, self.clone, output))
+        self.assertIn("hadolint found a problem", output.getvalue())
+
+    def test_a_repository_without_dockerfile_has_nothing_to_lint(self) -> None:
+        tool = write_tool(self.bin / "hadolint", exit_code=1)
+        self.assertTrue(lint_dockerfiles(tool, self.clone, io.StringIO()))
+        self.assertEqual(calls(tool), [])
 
 
 class ScanSecretsTests(RepositoryTestCase):
@@ -219,7 +245,7 @@ class CheckUpdateTests(RepositoryTestCase):
         self.commit("c.py")
         tool = write_tool(self.bin / "pre-commit")
         output = io.StringIO()
-        tools = {"pre-commit": tool, "betterleaks": None}
+        tools = {"pre-commit": tool, "hadolint": None, "betterleaks": None}
         self.assertTrue(check_update(self.update(pushed), "origin", self.clone, tools, output))
         self.assertIn("isn't the checked-out commit", output.getvalue())
 
@@ -249,19 +275,23 @@ class MainTests(RepositoryTestCase):
         self.assertEqual(code, 0)
         self.assertIn("WARNING pre-push: pre-commit not found", text)
         self.assertIn("WARNING pre-push: betterleaks not found", text)
-        self.assertIn("SKIPPED: betterleaks, pre-commit", text)
+        self.assertIn("WARNING pre-push: hadolint not found", text)
+        self.assertIn("SKIPPED: betterleaks, hadolint, pre-commit", text)
 
     def test_missing_tools_refuse_the_push_in_the_container_of_the_agent(self) -> None:
         write_tool(self.bin / "betterleaks")
+        write_tool(self.bin / "hadolint")
         self.environ["AGENT_SLOT"] = "1"
         code, text = self.run_main([self.push_line(self.commit("b.py"))])
         self.assertEqual(code, 1)
         self.assertIn("pre-commit not found: the push is REFUSED (container of the agent", text)
         self.assertNotIn("betterleaks not found", text)
+        self.assertNotIn("hadolint not found", text)
         self.assertIn("missing in the container of the agent: pre-commit: the push is refused", text)
 
     def test_every_check_passes_in_the_container_of_the_agent(self) -> None:
         write_tool(self.bin / "pre-commit")
+        write_tool(self.bin / "hadolint")
         write_tool(self.bin / "betterleaks")
         self.environ["AGENT_SLOT"] = "1"
         code, text = self.run_main([self.push_line(self.commit("b.py"))])
@@ -270,19 +300,31 @@ class MainTests(RepositoryTestCase):
 
     def test_every_check_passes(self) -> None:
         write_tool(self.bin / "pre-commit")
+        hadolint = write_tool(self.bin / "hadolint")
         write_tool(self.bin / "betterleaks")
-        code, text = self.run_main([self.push_line(self.commit("b.py"))])
+        code, text = self.run_main([self.push_line(self.commit("Dockerfile"))])
         self.assertEqual(code, 0)
         self.assertIn("1 new commit(s) to check", text)
         self.assertIn("all checks passed", text)
+        self.assertEqual(calls(hadolint), ["--version", "--no-color --config .hadolint.yaml Dockerfile"])
 
     def test_a_failing_check_refuses_the_push_after_running_the_other_checks(self) -> None:
         write_tool(self.bin / "pre-commit", exit_code=1)
+        hadolint = write_tool(self.bin / "hadolint")
         betterleaks = write_tool(self.bin / "betterleaks")
-        code, text = self.run_main([self.push_line(self.commit("b.py"))])
+        code, text = self.run_main([self.push_line(self.commit("Dockerfile"))])
         self.assertEqual(code, 1)
         self.assertIn("the push is refused", text)
+        self.assertEqual(len(calls(hadolint)), 2)  # --version, then the lint
         self.assertEqual(len(calls(betterleaks)), 2)  # --version, then the scan
+
+    def test_a_dockerfile_finding_refuses_the_push(self) -> None:
+        write_tool(self.bin / "pre-commit")
+        write_tool(self.bin / "hadolint", exit_code=1)
+        write_tool(self.bin / "betterleaks")
+        code, text = self.run_main([self.push_line(self.commit("Dockerfile"))])
+        self.assertEqual(code, 1)
+        self.assertIn("hadolint found a problem", text)
 
     def test_a_ref_without_new_commit_is_not_checked(self) -> None:
         pre_commit = write_tool(self.bin / "pre-commit")

@@ -30,6 +30,9 @@ ARG AGE_SHA256=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
 # --- the distribution of the agent image: same packages (e.g. libaio1t64), same Python, same handling of the BIT ---
 # --- certificates. Written in full in FROM (no ARG), so that Dependabot updates its digest. ---
 FROM ubuntu:noble@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5 AS os
+# checkov:skip=CKV_DOCKER_2: the services are checked by scripts/check_image.py --services, no orchestrator acts on a health status
+# A failing command in a pipe fails the RUN instruction; inherited by every stage built from this one.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates python3 \
@@ -101,6 +104,7 @@ RUN curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/instantclient.zip "${INSTANTCL
 # --- release (.proof file) and advisories of the Go version it's built with (README, "Dependencies"). ---
 FROM os AS age-release
 ARG AGE_VERSION AGE_SHA256
+# checkov:skip=CKV_DOCKER_4: ADD --checksum downloads the archive and checks its SHA-256, without the curl of COPY + RUN
 ADD --checksum=sha256:${AGE_SHA256} \
     https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz /tmp/age.tar.gz
 RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/LICENSE
@@ -159,6 +163,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/*
 USER service
+# Smoke test of the SSH client, which the SAS MCP server runs; no SSH session is opened in the image.
+# hadolint ignore=DL3001
 RUN ssh -V
 
 # --- oracle: oracledb runs in thick mode, since the SpiGes databases require the native network encryption of ---

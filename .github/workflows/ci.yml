@@ -1,0 +1,265 @@
+# Checks of the repository on GitHub (README, "Continuous integration"): quality and security of the Python code, the
+# Dockerfiles and the workflows, the unit tests, a scan for secrets, and the review of the new dependencies. The Python
+# hooks are the ones of the pre-push hook (.pre-commit-config.yaml), with the same versions. The security findings go
+# to the Code scanning of GitHub (SARIF): the logs of a public repository are public, so they only give the counts.
+#
+# Supply chain: every action is pinned by commit SHA (updated by Dependabot), the images by digest, read from the FROM
+# lines of the Dockerfile where the agent image uses the same tool, and the Python tools are installed from locks with
+# hashes (tools/ci/). No secret is used: the workflow also runs on the pull requests of Dependabot and of forks.
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  schedule:
+    # Weekly: scan of the whole history for secrets, and new rules of the tools on unchanged code.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  # SARIF uploads need a token that can write security events, which a pull request from a fork doesn't get.
+  CAN_UPLOAD_SARIF: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+jobs:
+  python-quality:
+    name: Python quality and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Cache the environments of pre-commit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Install pre-commit (version of requirements-dev.txt)
+        run: python -m pip install --disable-pip-version-check "$(grep -E '^pre-commit==' requirements-dev.txt)"
+      - name: Run the hooks of the pre-push hook
+        # bandit runs in the job python-security, with a SARIF report. ruff writes annotations on the changed lines,
+        # pytest adds the coverage table to the summary of the job.
+        env:
+          SKIP: bandit
+          RUFF_OUTPUT_FORMAT: github
+        run: |
+          export PYTEST_ADDOPTS="--cov-report=markdown-append:${GITHUB_STEP_SUMMARY}"
+          echo "### Python quality and unit tests" >> "$GITHUB_STEP_SUMMARY"
+          pre-commit run --all-files --show-diff-on-failure --color always
+
+  python-security:
+    name: Python security (bandit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload of the SARIF reports to Code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install bandit
+        run: python -m pip install --disable-pip-version-check --require-hashes --only-binary=":all:" --no-deps -r tools/ci/bandit/requirements.txt
+      - name: Run bandit
+        run: |
+          status=0
+          bandit -q -c pyproject.toml -r broker scripts -f sarif -o bandit.sarif || status=$?
+          bandit -q -c pyproject.toml -r broker scripts -f screen || true
+          count="$(jq '[.runs[].results[]] | length' bandit.sarif)"
+          {
+            echo "### Python security (bandit)"
+            echo "bandit: ${count} finding(s), see the Code scanning alerts (tool bandit) and the annotations of the pull request."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload the findings to Code scanning
+        if: ${{ !cancelled() && env.CAN_UPLOAD_SARIF == 'true' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: bandit.sarif
+          category: bandit
+
+  images:
+    name: Dockerfiles (hadolint, Checkov)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload of the SARIF reports to Code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install Checkov
+        run: python -m pip install --disable-pip-version-check --require-hashes --only-binary=":all:" --no-deps -r tools/ci/checkov/requirements.txt
+      - name: Run hadolint (image of the stage hadolint-source of the Dockerfile)
+        run: |
+          image="$(sed -n 's/^FROM \(hadolint\/hadolint:[^ ]*@sha256:[0-9a-f]*\) AS hadolint-source$/\1/p' Dockerfile)"
+          test -n "$image" || { echo "::error file=Dockerfile::No FROM line of the stage hadolint-source"; exit 1; }
+          mapfile -t dockerfiles < <(git ls-files -- ':(glob)**/Dockerfile')
+          hadolint() { docker run --rm -i -v "$PWD:/work:ro" -w /work "$image" /bin/hadolint --config .hadolint.yaml "$@"; }
+          status=0
+          hadolint --no-color "${dockerfiles[@]}" || status=$?
+          hadolint --format sarif "${dockerfiles[@]}" > hadolint.sarif || true
+          count="$(jq '[.runs[].results[]] | length' hadolint.sarif)"
+          {
+            echo "### Dockerfiles"
+            echo "hadolint (${image%@*}): ${count} finding(s) in ${dockerfiles[*]}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Run Checkov
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          checkov -d . --framework dockerfile --skip-download --quiet --compact \
+            --output cli --output sarif --output-file-path console,checkov.sarif || status=$?
+          failed="$(jq '[.runs[].results[] | select(.suppressions | not)] | length' checkov.sarif)"
+          skipped="$(jq '[.runs[].results[] | select(.suppressions)] | length' checkov.sarif)"
+          echo "Checkov: ${failed} failed check(s), ${skipped} skipped with a reason in the Dockerfile (checkov:skip)." >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload the findings of hadolint to Code scanning
+        if: ${{ !cancelled() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('hadolint.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: hadolint.sarif
+          category: hadolint
+      - name: Upload the findings of Checkov to Code scanning
+        if: ${{ !cancelled() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('checkov.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: checkov.sarif
+          category: checkov
+
+  workflows:
+    name: Workflows (actionlint, zizmor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload of the SARIF reports to Code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run actionlint (with ShellCheck on the run steps)
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        with:
+          args: -color
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() }}
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install zizmor
+        if: ${{ !cancelled() }}
+        run: python -m pip install --disable-pip-version-check --require-hashes --only-binary=":all:" --no-deps -r tools/ci/zizmor/requirements.txt
+      - name: Run zizmor
+        if: ${{ !cancelled() }}
+        env:
+          # Read-only token of the job, for the online audits (e.g. a pinned SHA that isn't a commit of the action).
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zizmor --format sarif . > zizmor.sarif || true
+          count="$(jq '[.runs[].results[]] | length' zizmor.sarif)"
+          {
+            echo "### Workflows"
+            echo "zizmor: ${count} finding(s), see the Code scanning alerts (tool zizmor)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          zizmor --format github .
+      - name: Upload the findings of zizmor to Code scanning
+        if: ${{ !cancelled() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('zizmor.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
+
+  secrets:
+    name: Secrets (Betterleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Betterleaks (binary of the image of the stage betterleaks-source of the Dockerfile)
+        run: |
+          image="$(sed -n 's/^FROM \(ghcr\.io\/betterleaks\/betterleaks:[^ ]*@sha256:[0-9a-f]*\) AS betterleaks-source$/\1/p' Dockerfile)"
+          test -n "$image" || { echo "::error file=Dockerfile::No FROM line of the stage betterleaks-source"; exit 1; }
+          container="$(docker create "$image")"
+          mkdir -p "$RUNNER_TEMP/bin"
+          docker cp "$container:/usr/bin/betterleaks" "$RUNNER_TEMP/bin/betterleaks"
+          docker rm "$container" > /dev/null
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "BETTERLEAKS_IMAGE=${image%@*}" >> "$GITHUB_ENV"
+      - name: Scan the new commits (the whole history on the weekly run)
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) scope=(--log-opts="${PR_BASE}..${PR_HEAD}"); described="commits of the pull request" ;;
+            push)
+              if [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+                scope=(); described="whole history"
+              else
+                scope=(--log-opts="${PUSH_BEFORE}..${PUSH_AFTER}"); described="pushed commits"
+              fi ;;
+            *) scope=(); described="whole history" ;;
+          esac
+          status=0
+          betterleaks git --no-banner --redact --verbose --exit-code 2 \
+            --report-format json --report-path "$RUNNER_TEMP/leaks.json" "${scope[@]}" . || status=$?
+          {
+            echo "### Secrets"
+            echo "Betterleaks (${BETTERLEAKS_IMAGE}), ${described}: exit code ${status}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 2 ]; then
+            # Location only, the findings are redacted. A secret pushed to this public repository counts as leaked:
+            # it's revoked and rotated (README, "Continuous integration").
+            {
+              echo ""
+              echo "| Rule | File | Line | Commit |"
+              echo "|---|---|---|---|"
+              jq -r '.[] | "| \(.RuleID) | \(.File) | \(.StartLine) | \(.Commit[0:12]) |"' "$RUNNER_TEMP/leaks.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Betterleaks found a secret: revoke and rotate it, removing it from the history isn't enough."
+          fi
+          exit "$status"
+
+  dependency-review:
+    name: Dependency review
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # summary comment of the review in the pull request, on failure
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          comment-summary-in-pr: on-failure

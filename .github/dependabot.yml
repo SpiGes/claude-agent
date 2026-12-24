@@ -2,11 +2,13 @@
 # ones in pull requests. A new release is only proposed once it's 14 days old (cooldown); the security updates of
 # Dependabot are proposed at once, and merged under the security exception of the README. Not covered, updated by
 # hand: the ARG blocks at the top of the Dockerfiles (binaries downloaded with curl: Helm, Dart Sass, gh, Oracle
-# Instant Client; age; the .NET tools reportgenerator and ilspycmd; the key fingerprint of the Git PPA), and the
-# development tools (requirements-dev.txt, .pre-commit-config.yaml).
+# Instant Client; age; the .NET tools reportgenerator and ilspycmd; the key fingerprint of the Git PPA), the
+# development tools (requirements-dev.txt, .pre-commit-config.yaml, tools/ci/bandit, kept in line with them), and the
+# image of actionlint in .github/workflows/ci.yml.
 version: 2
 updates:
-  # Base images of Dockerfile (dotnet/sdk, node, betterleaks) and services/Dockerfile (ubuntu): digests and tags.
+  # Base images of Dockerfile (dotnet/sdk, node, betterleaks, hadolint) and services/Dockerfile (ubuntu): digests and
+  # tags. The CI workflow reads the images of betterleaks and hadolint from the Dockerfile.
   - package-ecosystem: docker
     directories:
       - "/"
@@ -30,6 +32,9 @@ updates:
       - "/services/oracle"
       - "/tools/python/semgrep"
       - "/tools/python/yq"
+      # Tools of the CI workflow only.
+      - "/tools/ci/checkov"
+      - "/tools/ci/zizmor"
     schedule:
       interval: weekly
     cooldown:
@@ -39,6 +44,15 @@ updates:
   # npm tools of the agent image (package-lock.json).
   - package-ecosystem: npm
     directory: "/tools/npm"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+
+  # Actions of the CI workflow, pinned by commit SHA with their version in a comment.
+  - package-ecosystem: github-actions
+    directory: "/"
     schedule:
       interval: weekly
     cooldown:

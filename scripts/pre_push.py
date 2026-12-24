@@ -3,6 +3,7 @@
 
 For each pushed ref, the commits that the remote doesn't have yet are checked:
 - pre-commit: the hooks of .pre-commit-config.yaml, on the files changed by these commits
+- hadolint: the lint of the Dockerfiles of the repository, with the configuration .hadolint.yaml
 - Betterleaks: a scan for secrets of these commits, with the findings redacted
 
 A failing check refuses the push. A tool that can't be found or run is reported with a visible warning that says how
@@ -42,6 +43,13 @@ BETTERLEAKS_HINT: Final = (
     "Betterleaks is part of the agent image. On the host, install the version of the Dockerfile",
     "(stage betterleaks-source) from https://github.com/betterleaks/betterleaks/releases into the PATH.",
 )
+HADOLINT_HINT: Final = (
+    "hadolint is part of the agent image. On the host, install the version of the Dockerfile",
+    "(stage hadolint-source) from https://github.com/hadolint/hadolint/releases into the PATH.",
+)
+HADOLINT_CONFIG: Final = ".hadolint.yaml"
+# Dockerfiles of the repository, at the root and in any folder.
+DOCKERFILES: Final = ":(glob)**/Dockerfile"
 
 
 # Variables of git kept for the commands of the hook: the other GIT_* variables, which git sets while it runs a hook
@@ -152,9 +160,9 @@ def find_pre_commit(repository: Path, home: Path, search_path: str | None) -> Pa
     return next((candidate for candidate in candidates if candidate.is_file() and runs(candidate)), None)
 
 
-def find_betterleaks(search_path: str | None) -> Path | None:
-    """Return Betterleaks from the PATH, when it runs."""
-    on_path = shutil.which("betterleaks", path=search_path)
+def find_on_path(name: str, search_path: str | None) -> Path | None:
+    """Return the tool of this name from the PATH, when it runs."""
+    on_path = shutil.which(name, path=search_path)
     if on_path is None or not runs(Path(on_path)):
         return None
     return Path(on_path)
@@ -172,6 +180,23 @@ def run_pre_commit(tool: Path, repository: Path, commits: Sequence[str]) -> bool
         check=False,
     )
     return completed.returncode == 0
+
+
+def lint_dockerfiles(tool: Path, repository: Path, output: TextIO) -> bool:
+    """Lint the Dockerfiles of the working tree with hadolint; return whether they passed."""
+    dockerfiles = git(repository, "ls-files", "--", DOCKERFILES).splitlines()
+    if not dockerfiles:
+        return True
+    completed = subprocess.run(  # noqa: S603  # nosec B603  # hadolint of the PATH, no shell
+        [str(tool), "--no-color", "--config", HADOLINT_CONFIG, *dockerfiles],
+        cwd=repository,
+        env=command_environment(),
+        check=False,
+    )
+    if completed.returncode != 0:
+        print(f"{PREFIX} hadolint found a problem in the Dockerfiles (see above).", file=output)
+        return False
+    return True
 
 
 def scan_secrets(tool: Path, repository: Path, update: RefUpdate, remote: str, output: TextIO) -> bool:
@@ -237,6 +262,9 @@ def check_update(
                 ("pre-commit checks the files of the working tree, not the files of the pushed commit.",),
             )
         passed = run_pre_commit(pre_commit, repository, commits)
+    hadolint = tools["hadolint"]
+    if hadolint is not None:
+        passed = lint_dockerfiles(hadolint, repository, output) and passed
     betterleaks = tools["betterleaks"]
     if betterleaks is not None:
         passed = scan_secrets(betterleaks, repository, update, remote, output) and passed
@@ -258,7 +286,8 @@ def main(
     search_path = environ.get("PATH")
     tools = {
         "pre-commit": find_pre_commit(repository, Path(environ.get("HOME", "~")).expanduser(), search_path),
-        "betterleaks": find_betterleaks(search_path),
+        "hadolint": find_on_path("hadolint", search_path),
+        "betterleaks": find_on_path("betterleaks", search_path),
     }
     strict = STRICT_MODE_VARIABLE in environ
     refused = "the push is REFUSED (container of the agent, where the tools are expected)."
@@ -268,6 +297,9 @@ def main(
     if tools["betterleaks"] is None:
         skipped_scan = "the scan for secrets is SKIPPED."
         warn(output, f"betterleaks not found: {refused if strict else skipped_scan}", BETTERLEAKS_HINT)
+    if tools["hadolint"] is None:
+        skipped_lint = "the lint of the Dockerfiles is SKIPPED."
+        warn(output, f"hadolint not found: {refused if strict else skipped_lint}", HADOLINT_HINT)
     passed = True
     for update in updates:
         passed = check_update(update, remote, repository, tools, output) and passed
